@@ -66,6 +66,11 @@ internal class VdoCluster : ICluster
             [0x73, 0xBC, 0xE6, 0x21, 0x01, 0x0A, 0xA4],
             [0x7B, 0xA8]
         ),
+        ["KB5M07HH 08.10"] =
+        (
+            [0xCF, 0xDB, 0x33, 0x21, 0x01, 0x79, 0x9B],
+            [0xF4, 0xC8]
+        ),
         ["KB5M07HH 09.00"] =
         (
             [0xCF, 0xDB, 0x33, 0x21, 0x01, 0x79, 0x9B],
@@ -592,7 +597,7 @@ internal class VdoCluster : ICluster
             case "VSQX01LM 01.00": // 6Q0920800 V11
                 return [[0x31, 0x39, 0x34, 0x46]];
 
-            case "VCLM09MH $00 $09": // 3BD920848E V03
+            case "VCLM09MH 09.00": // 3BD920848E V03
                 return [[0x32, 0x31, 0x36, 0x31]];
 
             case "VCB07LL  09.00": // 1JD920826E V01
@@ -665,6 +670,7 @@ internal class VdoCluster : ICluster
             case "S599CAA  00.80":
                 return [[0x3D, 0x39, 0x3B, 0x35]];
 
+            case "KB5M07HH 08.10": // 3U0920842B V04
             case "KB5M07HH 09.00": // 3U0920842B V06
             case "VWK503LL 09.00":
             case "VWK503MH 09.00": // 1J0920927 V02
@@ -686,7 +692,7 @@ internal class VdoCluster : ICluster
             case "MPV300LL 03.00":
                 return [[0x43, 0x43, 0x43, 0x39]];
 
-            case "KPQMLA` $01": // 6Y1920860G V12
+            case "KPQMLA` $01": // 6Y1920860G V12 (KPQMLA 01.60)
                 return [[0x47, 0x3B, 0x31, 0x3F]];
 
             case "K5MJ07HH 09.00": // 5J0920840B V92
