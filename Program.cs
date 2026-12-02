@@ -1,5 +1,5 @@
 ﻿global using static BitFab.KW1281Test.Program;
-
+using BitFab.KW1281Test.Cluster;
 using BitFab.KW1281Test.EDC15;
 using BitFab.KW1281Test.Interface;
 using BitFab.KW1281Test.Logging;
@@ -107,6 +107,7 @@ class Program
         byte groupNumber = 0;
         int bank = 0;
         var addressValuePairs = new List<KeyValuePair<ushort, byte>>();
+        bool verbose = false; // Verbose output for some commands
 
         if (string.Compare(command, "ReadEeprom", ignoreCase: true) == 0 ||
             string.Compare(command, "ReadRAM", ignoreCase: true) == 0 ||
@@ -127,6 +128,24 @@ class Program
         {
             // Short form for Airbag/Cluster: DumpEeprom FILENAME -> dump the entire EEPROM
             _filename = args[4];
+        }
+        else if (string.Compare(command, "DumpMarelliAgdEeprom", ignoreCase: true) == 0 &&
+            args.Length is 5 or 6)
+        {
+            _filename = args[4];
+
+            if (args.Length is 6)
+            {
+                if (string.Equals(args[5], "--verbose", StringComparison.OrdinalIgnoreCase))
+                {
+                    verbose = true;
+                }
+                else
+                {
+                    ShowUsage();
+                    return;
+                }
+            }
         }
         else if ((string.Compare(command, "DumpRBxMem", ignoreCase: true) == 0 ||
             string.Compare(command, "DumpRBxMemOdd", ignoreCase: true) == 0) &&
@@ -481,6 +500,13 @@ class Program
                 // Boot mode: a lower-level 28800-baud path that requires the ECU to be physically
                 // placed into boot mode before power-up. Edc15BootModeVM does its own handshake.
                 tester.DumpEdc15FlashBoot(args.Length > 4 ? args[4] : null);
+                return;
+
+            case "dumpmarelliagdeeprom":
+                {
+                    using var cluster = new MarelliAgdCluster(@interface, verbose);
+                    cluster.DumpEeprom(_filename!);
+                }
                 return;
 
             case "dumprbxmem":
@@ -1040,6 +1066,10 @@ COMMAND =
     DumpEeprom FILENAME
         (For Airbag/Cluster address only) Dumps the whole EEPROM (size
          auto-detected from ReadIdent).
+    DumpMarelliAgdEeprom FILENAME [--verbose]
+        (For Magneti Marelli AGD clusters only) Dumps the whole EEPROM (2KB).
+        PORT must be an SLCAN device (e.g. CANable) wired to the cluster.
+        BAUD and ADDRESS are ignored.
     DumpMarelliFlash [FILENAME] [--baud N]
         FILENAME = Optional filename
         --baud N = 9600 (default), 19200 or 38400

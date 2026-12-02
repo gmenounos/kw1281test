@@ -177,6 +177,20 @@ internal static class Utils
     }
 
     /// <summary>
+    /// Big-Endian
+    /// </summary>
+    public static byte[] GetBytesBE(uint value)
+    {
+        return
+        [
+            (byte)(value >> 24),
+            (byte)(value >> 16),
+            (byte)(value >> 8),
+            (byte)value
+        ];
+    }
+
+    /// <summary>
     /// Rotate a byte right.
     /// </summary>
     public static (byte result, bool carry) RightRotate(

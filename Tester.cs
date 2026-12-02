@@ -1216,7 +1216,11 @@ internal partial class Tester
             }
             else if (ecuInfo.Text.Contains("AGD"))
             {
-                Log.WriteLine($"Unsupported Magneti Marelli AGD cluster: {ecuInfo.Text}");
+                Log.WriteLine($"This is a Magneti Marelli AGD cluster.");
+                Log.WriteLine("To retrieve the SKC, you'll need a serial CAN bus adapter (e.g. CANable)");
+                Log.WriteLine("connected directly to the cluster's CAN bus wires and you will need to use");
+                Log.WriteLine("the DumpMarelliAgdEeprom command.");
+                Log.WriteLine();
             }
             else
             {

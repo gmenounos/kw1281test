@@ -76,6 +76,10 @@ COMMAND =
     DumpEeprom FILENAME
         (For Airbag/Cluster address only) Dumps the whole EEPROM (size
          auto-detected from ReadIdent).
+    DumpMarelliAgdEeprom FILENAME [--verbose]
+        (For Magneti Marelli AGD clusters only) Dumps the whole EEPROM (2KB).
+        PORT must be an SLCAN device (e.g. CANable) wired to the cluster.
+        BAUD and ADDRESS are ignored.
     DumpMarelliFlash [FILENAME] [--baud N]
         FILENAME = Optional filename
         --baud N = 9600 (default), 19200 or 38400

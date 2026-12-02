@@ -43,6 +43,12 @@ namespace BitFab.KW1281Test.Interface
             _port.Write(_buf, 0, 1);
         }
 
+        void IInterface.WriteBytesRaw(byte[] bytes)
+        {
+            _port.BaseStream.Write(bytes);
+            _port.BaseStream.Flush();
+        }
+
         public void SetBreak(bool on)
         {
             _port.BreakState = on;
