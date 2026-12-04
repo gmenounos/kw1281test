@@ -180,6 +180,45 @@ public class Edc15ChecksumTests
         blank.ShouldAllBe(b => b == 0xFF);
     }
 
+    // SCXT DPP0,#22H ; SCXT DPP1,#23H ; PUSH R1 ; SCXT R3,#0 ; SCXT R0,#7FFEH ; PUSH R6
+    // MOV R1,[R3+#0] ; MOV R6,[R3+#2] ; CALLS 00H,1584H ; SUB R1,#1234H ; SUBC R6,#5678H
+    private static readonly byte[] StandaloneHighHalf =
+    [
+        0xC6, 0x00, 0x22, 0x00, 0xC6, 0x01, 0x23, 0x00, 0xEC, 0xF1, 0xC6, 0xF3, 0x00, 0x00,
+        0xC6, 0xF0, 0xFE, 0x7F, 0xEC, 0xF6, 0xD4, 0x13, 0x00, 0x00, 0xD4, 0x63, 0x02, 0x00,
+        0xDA, 0x00, 0x84, 0x15, 0x26, 0xF1, 0x34, 0x12, 0x36, 0xF6, 0x78, 0x56,
+    ];
+
+    [TestMethod]
+    public void AStandaloneHighHalfCheckIsVerifiedAndCorrected()
+    {
+        var image = SyntheticImage(0x50000);
+        StandaloneHighHalf.CopyTo(image, 0x20000);
+        Edc15Checksum.Verify(image).Checks.ShouldContain(c => c.Label == "code high half");
+
+        var before = (byte[])image.Clone();
+        var result = Edc15Checksum.VerifyAndCorrect(image);
+
+        result.Corrected.ShouldBeTrue();
+        Edc15Checksum.Verify(image).Valid.ShouldBeTrue();
+        // the high half's correction pair is the last consumed word, at the end of 0x8000..0x10000
+        image.AsSpan(0xFFFC, 4).SequenceEqual(before.AsSpan(0xFFFC, 4)).ShouldBeFalse();
+
+        // an edit inside the hashed half is caught and repaired by that word alone
+        var edited = (byte[])image.Clone();
+        edited[0x9234] ^= 0x01;
+        Edc15Checksum.Verify(edited).Valid.ShouldBeFalse();
+        Edc15Checksum.VerifyAndCorrect(edited).Corrected.ShouldBeTrue();
+        Edc15Checksum.Verify(edited).Valid.ShouldBeTrue();
+        for (var i = 0; i < Size; i++)
+        {
+            if (edited[i] != image[i])
+            {
+                (i == 0x9234 || (0xFFFC <= i && i < 0x10000)).ShouldBeTrue($"changed 0x{i:X5}");
+            }
+        }
+    }
+
     [TestMethod]
     [DataRow(new byte[] { 0xC6, 0x02, 0x24, 0x00 }, "SCXT", "DPP2, #24H")]
     [DataRow(new byte[] { 0xFC, 0x02 }, "POP", "DPP2")]

@@ -104,6 +104,9 @@ public static class Edc15Checksum
     /// <param name="Stop">Where the worker actually stopped (up to 2 bytes past End).</param>
     public readonly record struct Range(int Start, int End, int Stop);
 
+    /// <summary>One worker call as the driver made it.</summary>
+    internal sealed record Step(int?[] Dpp, int Start, int End, IReadOnlyList<(string M, char G, int V)> PreAdjust);
+
     /// <summary>One condition the ECU checks, and the correction word that satisfies it.</summary>
     public sealed class Check
     {
@@ -126,6 +129,13 @@ public static class Edc15Checksum
         public bool? Satisfied { get; init; }
 
         public string Label { get; init; } = "";
+
+        /// <summary>How each range was run (DPP pages, 16-bit bounds, adjustments applied before
+        /// it), so a correction that must span several ranges can replay the chain exactly.</summary>
+        internal IReadOnlyList<Step>? Steps { get; init; }
+
+        /// <summary>Adjustments applied after the last range, before the comparison.</summary>
+        internal IReadOnlyList<(string M, char G, int V)>? PostAdjust { get; init; }
 
         internal int? HeaderOf { get; init; }
         internal int? BodyOf { get; init; }
@@ -549,6 +559,7 @@ public static class Edc15Checksum
         int r1 = SeedR1, r6 = SeedR6;
         int? r3 = null, r0 = null;
         var pending = new List<Range>();
+        var steps = new List<Step>();
         (int FixAt, int R6, int R1)? lastPre = null;
         // Adjustments applied AFTER the last range and before the comparison: the correction word
         // is solved against adjust^-1(target).
@@ -669,8 +680,11 @@ public static class Edc15Checksum
                         FixAt = fixAt,
                         Want = want,
                         Have = have,
+                        Steps = steps.ToArray(),
+                        PostAdjust = post.ToList(),
                     });
                     pending.Clear();
+                    steps.Clear();
                     lastPre = null;
                     post.Clear();
                     continue;
@@ -753,6 +767,7 @@ public static class Edc15Checksum
                 }
 
                 pending.Add(new Range(fLo, hi.Value - FlashBase, fStop));
+                steps.Add(new Step([.. dpp], start, r0.Value, post.ToList()));
                 lastPre = (fStop - 4, r6Before, r1Before);
                 post.Clear();
                 r3 = stop;
@@ -863,6 +878,8 @@ public static class Edc15Checksum
         public List<Check> Checks { get; } = [];
         public List<int> Datasets { get; init; } = [];
         public LatePd? LatePd { get; init; }
+        /// <summary>Worker call sites (file offsets) that a modelled check accounts for.</summary>
+        public HashSet<int> ExplainedSites { get; } = [];
         public bool Ok => Checks.Count > 0 && Checks.All(c => c.Ok);
     }
 
@@ -886,6 +903,7 @@ public static class Edc15Checksum
         {
             rep.Checks.Add(sweep);
         }
+        AddStandaloneHighHalfChecks(data, rep);
         var bases = new HashSet<int>(datasets);
         var seen = new HashSet<string>();
         foreach (var driver in DriverEntries(data))
@@ -903,6 +921,49 @@ public static class Edc15Checksum
             }
         }
         return rep;
+    }
+
+    // ------------------------------------------------------------------ the standalone high-half check
+    //
+    // Some classic-driver images (038906019 AN/AQ/BK/BR/CD/DM families) carry a separate routine
+    // that hashes the high code half and compares it against two constants in the code, instead of
+    // the chain 0x00000..0x10000 -> EFCD8631 the other classic images use:
+    //
+    //   SCXT DPP0,#p0 ; SCXT DPP1,#p1 ; PUSH R1 ; SCXT R3,#0 ; SCXT R0,#end ; PUSH R6
+    //   MOV R1,[R3+#0] ; MOV R6,[R3+#2]          -- seeded from the dword stored at its start
+    //   CALLS 00H,1584H ; SUB R1,#a ; SUBC R6,#b -- must land on the constants
+    //
+    // It is the same condition the late-PD driver's "code high half" checks, so it is modelled
+    // the same way, with the final pair of the range as the correction word.
+
+    private static readonly int[] StandaloneHighHalf =
+    [
+        0xC6, 0x00, -1, 0x00, 0xC6, 0x01, -1, 0x00, 0xEC, 0xF1, 0xC6, 0xF3, 0x00, 0x00,
+        0xC6, 0xF0, -1, -1, 0xEC, 0xF6, 0xD4, 0x13, 0x00, 0x00, 0xD4, 0x63, 0x02, 0x00,
+        0xDA, 0x00, 0x84, 0x15, 0x26, 0xF1, -1, -1, 0x36, 0xF6, -1, -1,
+    ];
+
+    private static void AddStandaloneHighHalfChecks(byte[] data, Report rep)
+    {
+        foreach (var at in FindPattern(data, StandaloneHighHalf))
+        {
+            int p0 = data[at + 2], p1 = data[at + 6], end = U16(data, at + 16);
+            int a = U16(data, at + 34), b = U16(data, at + 38);
+            if (p1 != p0 + 1 || end < 8 || end > 0x7FFE)
+            {
+                continue;
+            }
+            int?[] dpp = [p0, p1, p1, p1];
+            var seedAt = new Memory(data, dpp).FileOffset(0);
+            var check = LateCheck(
+                data, [dpp], [(0, end)], (U16(data, seedAt), U16(data, seedAt + 2)), (a, b), "code high half");
+            if (rep.Checks.Any(c => c.FixAt == check.FixAt))
+            {
+                continue;
+            }
+            rep.Checks.Add(check);
+            rep.ExplainedSites.Add(at + 28);
+        }
     }
 
     // ------------------------------------------------------------------ the worker-call audit
@@ -988,6 +1049,10 @@ public static class Edc15Checksum
         if (site == irom)
         {
             return true;   // internal ROM self-test -- segment 0, not flash
+        }
+        if (rep.ExplainedSites.Contains(site))
+        {
+            return true;   // a check the model computes
         }
         if (site + 6 <= data.Length && data[site + 4] == 0xDB && data[site + 5] == 0x00)
         {
@@ -1116,17 +1181,24 @@ public static class Edc15Checksum
                 string.Join(", ", missing.Select(x => $"{x.Missing} check for the dataset at 0x{x.Base:X5}")) +
                 ". The parse is incomplete, so the image was NOT modified.");
         }
-        // Two checks wanting different bytes at one address is always a model fault.
+        // Two checks wanting different bytes at one address: a code-half chain and the standalone
+        // high-half check both end at the same correction word. The ECU's image satisfies both, so
+        // they are solved together (see SolveSharedTail); anything else is a model fault.
         var want = new Dictionary<int, byte[]>();
+        var shared = new HashSet<int>();
         foreach (var c in first.Checks)
         {
             if (c.FixAt is { } at && c.Want is { } w)
             {
                 if (want.TryGetValue(at, out var other) && !other.AsSpan().SequenceEqual(w))
                 {
-                    throw new Refused(
-                        $"two checks want different bytes at 0x{at:X5}, so this image cannot be corrected " +
-                        "safely. The image was NOT modified.");
+                    if (!SharedTailPair(first.Checks, at, out _, out _))
+                    {
+                        throw new Refused(
+                            $"two checks want different bytes at 0x{at:X5}, so this image cannot be corrected " +
+                            "safely. The image was NOT modified.");
+                    }
+                    shared.Add(at);
                 }
                 want[at] = w;
             }
@@ -1142,9 +1214,14 @@ public static class Edc15Checksum
                 return buf;
             }
             var changed = false;
+            foreach (var at in shared)
+            {
+                changed |= SolveSharedTail(buf, rep.Checks, at);
+            }
             foreach (var c in rep.Checks)
             {
-                if (c.FixAt is { } at && c.Want is { } w && !buf.AsSpan(at, 4).SequenceEqual(w))
+                if (c.FixAt is { } at && !shared.Contains(at) && c.Want is { } w
+                    && !buf.AsSpan(at, 4).SequenceEqual(w))
                 {
                     w.CopyTo(buf, at);
                     changed = true;
@@ -1160,6 +1237,177 @@ public static class Edc15Checksum
             throw new Refused("the correction did not converge; the image was NOT modified.");
         }
         return buf;
+    }
+
+    // ------------------------------------------------------------------ two checks, one correction word
+    //
+    // Some images carry both the classic code-half chain (0x00000..0x10000 -> EFCD8631) and the
+    // standalone high-half check (0x08000..0x10000 -> two constants). Both end on the dword at
+    // 0x0FFFC, so one dword cannot be solved against both targets. The image satisfies both with
+    // a spare dword at the end of the chain's first range (0x07FFC): the standalone check does not
+    // read it, so
+    //   1. solve 0x0FFFC for the standalone check on its own;
+    //   2. run the chain's last range BACKWARDS from EFCD8631 to find the state it must start
+    //      from (the worker is a bijection once its data is fixed);
+    //   3. solve the spare dword so the chain's earlier ranges land on that state.
+    // Every step is re-verified by a forward run before anything is written.
+
+    private static bool SharedTailPair(
+        IReadOnlyList<Check> checks, int at, out Check standalone, out Check chain)
+    {
+        var group = checks.Where(c => c.FixAt == at).ToList();
+        standalone = group.FirstOrDefault(c => c.Label == "code high half" && c.Ranges.Count == 1)!;
+        chain = group.FirstOrDefault(c => c.Ranges.Count >= 2 && c.Label.Length == 0)!;
+        return group.Count == 2 && standalone != null && chain != null
+            && standalone.Ranges[0].Stop == chain.Ranges[^1].Stop
+            && chain.Ranges.Count >= 2
+            && standalone.Want != null;
+    }
+
+    private static (int R6, int R1) Adjust((int R6, int R1) s0, (string M, char G, int V) a, bool inverse)
+    {
+        int Apply(int x)
+        {
+            var add = a.M == "ADD";
+            if (a.M == "XOR")
+            {
+                return x ^ a.V;
+            }
+            return (add != inverse ? x + a.V : x - a.V) & Mask;
+        }
+        return a.G == '1' ? (s0.R6, Apply(s0.R1)) : (Apply(s0.R6), s0.R1);
+    }
+
+    /// <summary>Every state the worker could have started a range from, given the state it left
+    /// and the range's data (the carry makes a step occasionally ambiguous).</summary>
+    private static List<(int R6, int R1)> RunBack(Memory mem, int start, int end, int r6, int r1)
+    {
+        var steps = new List<(bool First, int A0, int A1)>();
+        var a = start;
+        while (true)
+        {
+            steps.Add((true, a, a + 2));
+            a += 4;
+            if (a >= end)
+            {
+                break;
+            }
+            steps.Add((false, a, a + 2));
+            a += 4;
+            if (a >= end)
+            {
+                break;
+            }
+        }
+        var states = new List<(int R6, int R1)> { (r6, r1) };
+        for (var k = steps.Count - 1; k >= 0; k--)
+        {
+            int w0 = mem.Word(steps[k].A0), w1 = mem.Word(steps[k].A1);
+            var next = new List<(int, int)>();
+            foreach (var (s6, s1) in states)
+            {
+                if (steps[k].First)
+                {
+                    var mid = s6 ^ s1;
+                    for (var c = 0; c <= 1; c++)
+                    {
+                        var before6 = (mid + w1 + c) & Mask;
+                        var n = before6 & 0xF;
+                        if ((((s1 & 1) == 0 || n == 0) ? 0 : 1) == c)
+                        {
+                            next.Add((before6, Ror(s1, n) ^ w0));
+                        }
+                    }
+                }
+                else
+                {
+                    var before1 = (s1 - 0xDAAD + w0 + 1) & Mask;
+                    next.Add((Rol(s6, s1).Value ^ w1, before1));
+                }
+            }
+            states = next.Distinct().Take(1 << 18).ToList();
+        }
+        return states;
+    }
+
+    /// <summary>Solves the shared tail of <paramref name="at"/>; true if it wrote anything.</summary>
+    private static bool SolveSharedTail(byte[] buf, IReadOnlyList<Check> checks, int at)
+    {
+        if (!SharedTailPair(checks, at, out var standalone, out var chain))
+        {
+            return false;
+        }
+        var changed = false;
+        if (!buf.AsSpan(at, 4).SequenceEqual(standalone.Want!))
+        {
+            standalone.Want!.CopyTo(buf, at);
+            changed = true;
+        }
+
+        var steps = chain.Steps;
+        if (steps == null || steps.Count != chain.Ranges.Count || steps.Count < 2)
+        {
+            return changed;
+        }
+        var n = steps.Count;
+        (int R6, int R1) Forward(byte[] data, int from, int to, (int R6, int R1) state)
+        {
+            for (var k = from; k < to; k++)
+            {
+                foreach (var adj in steps[k].PreAdjust)
+                {
+                    state = Adjust(state, adj, inverse: false);
+                }
+                var (r6, r1, _) = Run(new Memory(data, steps[k].Dpp), steps[k].Start, steps[k].End, state.R6, state.R1);
+                state = (r6, r1);
+            }
+            return state;
+        }
+
+        // the state the chain must END in, walked back through the last range
+        var end = (R6: SeedR6, R1: SeedR1);
+        foreach (var adj in chain.PostAdjust!.Reverse())
+        {
+            end = Adjust(end, adj, inverse: true);
+        }
+        var lastStep = steps[n - 1];
+        var spareAt = chain.Ranges[n - 2].Stop - 4;
+        var before = Forward(buf, 0, n - 2, (SeedR6, SeedR1));
+        foreach (var adj in steps[n - 2].PreAdjust)
+        {
+            before = Adjust(before, adj, inverse: false);
+        }
+        foreach (var (b6, b1) in RunBack(new Memory(buf, lastStep.Dpp), lastStep.Start, lastStep.End, end.R6, end.R1))
+        {
+            // the state the penultimate range must leave, before the last range's own adjustments
+            var want = (b6, b1);
+            foreach (var adj in lastStep.PreAdjust.Reverse())
+            {
+                want = Adjust(want, adj, inverse: true);
+            }
+            var pen = steps[n - 2];
+            var penMem = new Memory(buf, pen.Dpp);
+            // the worker's stop for the penultimate range is where its correction pair ends
+            var stop16 = pen.Start + (chain.Ranges[n - 2].Stop - chain.Ranges[n - 2].Start);
+            var tail = SolveTail(penMem, pen.Start, stop16, before.R6, before.R1, want.Item1, want.Item2);
+            var trial = (byte[])buf.Clone();
+            tail.CopyTo(trial, spareAt);
+            var finalState = Forward(trial, 0, n, (SeedR6, SeedR1));
+            foreach (var adj in chain.PostAdjust!)
+            {
+                finalState = Adjust(finalState, adj, inverse: false);
+            }
+            if (finalState.R6 == SeedR6 && finalState.R1 == SeedR1)
+            {
+                if (!buf.AsSpan(spareAt, 4).SequenceEqual(tail))
+                {
+                    tail.CopyTo(buf, spareAt);
+                    changed = true;
+                }
+                break;
+            }
+        }
+        return changed;
     }
 
     // ------------------------------------------------------------------ the late PD generation
@@ -1186,23 +1434,58 @@ public static class Edc15Checksum
     // Everything is read out of the driver by walking its instructions, not from fixed offsets,
     // and an image whose driver does not present the expected seven ranges is not modelled.
 
-    /// <summary><c>SUB R0,0F8C4H ; SUBC R3,0F8C6H ; SUBC R1,0F8C0H ; SUBC R6,0F8C2H</c>.</summary>
-    private static readonly byte[] LatePdCompare =
-        [0x22, 0xF0, 0xC4, 0xF8, 0x32, 0xF3, 0xC6, 0xF8, 0x32, 0xF1, 0xC0, 0xF8, 0x32, 0xF6, 0xC2, 0xF8];
+    /// <summary><c>SUB R0,[B+4] ; SUBC R3,[B+6] ; SUBC R1,[B] ; SUBC R6,[B+2]</c> for the driver's
+    /// RAM accumulator at <c>B</c>. <c>B</c> is 0xF8C0 in most late-PD images but the accumulator
+    /// sits elsewhere (e.g. 0xF8E0) in others, so it is read out of the compare itself.</summary>
+    private static byte[] LatePdCompareBytes(int b) =>
+    [
+        0x22, 0xF0, (byte)(b + 4), (byte)((b + 4) >> 8), 0x32, 0xF3, (byte)(b + 6), (byte)((b + 6) >> 8),
+        0x32, 0xF1, (byte)b, (byte)(b >> 8), 0x32, 0xF6, (byte)(b + 2), (byte)((b + 2) >> 8),
+    ];
 
-    /// <summary><c>SUB R1,0F8C0H ; SUBC R6,0F8C2H</c> -- the second stage's identity compare.</summary>
-    private static readonly byte[] LatePdIdentity = [0x22, 0xF1, 0xC0, 0xF8, 0x32, 0xF6, 0xC2, 0xF8];
+    /// <summary><c>SUB R1,[B] ; SUBC R6,[B+2]</c> -- the second stage's identity compare.</summary>
+    private static byte[] LatePdIdentityBytes(int b) =>
+        [0x22, 0xF1, (byte)b, (byte)(b >> 8), 0x32, 0xF6, (byte)(b + 2), (byte)((b + 2) >> 8)];
+
+    /// <summary>Hex operand as the decoder renders a 16-bit RAM address (<c>0F8C0H</c>).</summary>
+    private static string RamOp(int a) => $"0{a:X4}H";
+
+    /// <summary>The accumulator base <c>B</c> and the compare's file offset, or null unless
+    /// exactly one such compare exists (every candidate with a distinct base is considered).</summary>
+    private static (int Base, int At)? FindLatePdCompare(byte[] data)
+    {
+        (int Base, int At)? found = null;
+        for (var i = 0; i + 16 <= data.Length; i++)
+        {
+            if (data[i] != 0x22 || data[i + 1] != 0xF0 || data[i + 4] != 0x32 || data[i + 5] != 0xF3 ||
+                data[i + 8] != 0x32 || data[i + 9] != 0xF1 || data[i + 12] != 0x32 || data[i + 13] != 0xF6)
+            {
+                continue;
+            }
+            var b = (data[i + 10] | (data[i + 11] << 8));
+            if (b < 0xF800 || b > 0xFFF0 || !data.AsSpan(i, 16).SequenceEqual(LatePdCompareBytes(b)))
+            {
+                continue;
+            }
+            if (found != null)
+            {
+                return null;
+            }
+            found = (b, i);
+        }
+        return found;
+    }
 
     /// <summary>Instructions whose presence, in this order, says this really is the late-PD
     /// driver.</summary>
-    private static readonly (string Mn, string Ops)[] LatePdShape =
+    private static (string Mn, string Ops)[] LatePdShape(int ramBase) =>
     [
         ("ADDC", "DPP2, #0H"),      // the page-walking loop's advance
         ("MOV", "R1, #0H"),         // the low code half is zero-seeded
         ("MOV", "R6, #0H"),
-        ("MOV", "R1, 0F8C0H"),      // the header ranges are seeded from S0
-        ("MOV", "R6, 0F8C2H"),
-        ("SUB", "R0, 0F8C4H"),      // the 64-bit compare itself
+        ("MOV", $"R1, {RamOp(ramBase)}"),       // the header ranges are seeded from S0
+        ("MOV", $"R6, {RamOp(ramBase + 2)}"),
+        ("SUB", $"R0, {RamOp(ramBase + 4)}"),   // the 64-bit compare itself
     ];
 
     /// <summary>How far past the compare the second stage reaches.</summary>
@@ -1356,9 +1639,8 @@ public static class Edc15Checksum
         return int.Parse(ops[3..]);
     }
 
-    private static (int R1, int R6)? LatePdExpected(byte[] data)
+    private static (int R1, int R6)? LatePdExpected(byte[] data, int at)
     {
-        var at = Find(data, LatePdCompare);
         if (at < 8)
         {
             return null;
@@ -1373,17 +1655,17 @@ public static class Edc15Checksum
 
     private static LatePd? LatePdModel(byte[] data)
     {
-        var at = Find(data, LatePdCompare);
-        if (at < 0 || Find(data, LatePdCompare, at + 1) != -1)
+        if (FindLatePdCompare(data) is not var (ramBase, at))
         {
             return null;
         }
-        var ident = Find(data, LatePdIdentity);
-        if (ident < 0 || Find(data, LatePdIdentity, ident + 1) != -1)
+        var identBytes = LatePdIdentityBytes(ramBase);
+        var ident = Find(data, identBytes);
+        if (ident < 0 || Find(data, identBytes, ident + 1) != -1)
         {
             return null;
         }
-        if (LatePdExpected(data) is not var (wantR1, wantR6))
+        if (LatePdExpected(data, at) is not var (wantR1, wantR6))
         {
             return null;
         }
@@ -1393,20 +1675,21 @@ public static class Edc15Checksum
             return null;
         }
         var ins = C166Decoder.DecodeAll(data, FlashBase, seed, at + LateSpanForward);
-        if (!ins.Any(i => i.Offset == at && i.Mnemonic == "SUB" && i.Operands == "R0, 0F8C4H"))
+        if (!ins.Any(i => i.Offset == at && i.Mnemonic == "SUB" && i.Operands == $"R0, {RamOp(ramBase + 4)}"))
         {
             return null;   // the window did not decode onto the compare
         }
 
+        var shapeWanted = LatePdShape(ramBase);
         var shape = 0;
         foreach (var i in ins)
         {
-            if (shape < LatePdShape.Length && i.Mnemonic == LatePdShape[shape].Mn && i.Operands == LatePdShape[shape].Ops)
+            if (shape < shapeWanted.Length && i.Mnemonic == shapeWanted[shape].Mn && i.Operands == shapeWanted[shape].Ops)
             {
                 shape++;
             }
         }
-        if (shape != LatePdShape.Length)
+        if (shape != shapeWanted.Length)
         {
             return null;
         }
@@ -1446,7 +1729,7 @@ public static class Edc15Checksum
         // The body range's start is NOT read from the walk: R3 carries over from the header
         // range, and the failure path between the compare and the second stage contains its own
         // POP R3, which a linear walk would wrongly apply.
-        var folds = LatePdFolds(ins, sweep);
+        var folds = LatePdFolds(ins, sweep, ramBase);
         var delta = LatePdDelta(ins, body);
         var back = LatePdBack(ins, pre);
         if (folds == null || delta == null || back == null)
@@ -1505,7 +1788,7 @@ public static class Edc15Checksum
 
     /// <summary><c>ADD 0F8C0H,R3</c> / <c>ADD 0F8C2H,R3</c> after the sweep, each with the
     /// <c>MOV R3,#imm</c> that loads it.</summary>
-    private static (int? Lo, int? Hi)? LatePdFolds(List<C166Instruction> ins, RangeCall sweep)
+    private static (int? Lo, int? Hi)? LatePdFolds(List<C166Instruction> ins, RangeCall sweep, int ramBase)
     {
         int? last = null;
         bool haveLo = false, haveHi = false;
@@ -1520,12 +1803,12 @@ public static class Edc15Checksum
             {
                 last = v;
             }
-            else if (i.Mnemonic == "ADD" && i.Operands == "0F8C0H, R3")
+            else if (i.Mnemonic == "ADD" && i.Operands == $"{RamOp(ramBase)}, R3")
             {
                 foldLo = last;
                 haveLo = true;
             }
-            else if (i.Mnemonic == "ADD" && i.Operands == "0F8C2H, R3")
+            else if (i.Mnemonic == "ADD" && i.Operands == $"{RamOp(ramBase + 2)}, R3")
             {
                 foldHi = last;
                 haveHi = true;
