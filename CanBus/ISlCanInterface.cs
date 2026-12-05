@@ -11,5 +11,6 @@ internal interface ISlCanInterface : IDisposable
     void WriteFrame(CanFrame frame);
 
     void Close();
+
     CanFrame? ReadFramesUntilMatch(Predicate<CanFrame> predicate);
 }

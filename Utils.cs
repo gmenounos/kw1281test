@@ -190,6 +190,12 @@ internal static class Utils
         ];
     }
 
+    public static byte LowByte(ushort value) =>
+        (byte)(value & 0x00FF);
+
+    public static byte HighByte(ushort value) =>
+        (byte)(value >> 8);
+
     /// <summary>
     /// Rotate a byte right.
     /// </summary>

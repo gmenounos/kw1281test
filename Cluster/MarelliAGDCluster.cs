@@ -10,21 +10,10 @@ namespace BitFab.KW1281Test.Cluster;
 
 /// <summary>
 /// Used to communicate with Magneti Marelli AGD clusters such as 6L0920823 and 6Q0920804.
-/// The EEPROM can only be dumped over via a KWP2000 session over TP2.0 on the CAN bus.
+/// The EEPROM can only be dumped via a KWP2000 session over TP2.0 on the CAN bus.
 /// </summary>
 internal class MarelliAgdCluster : IDisposable
 {
-    const byte TesterLogicalAddress = 0x0F;
-    const byte ClusterLogicalAddress = 0x07;
-    const ushort TxId = 0x7AF; // CAN id that tester should transmit
-    const ushort RxId = 0x7A7; // CAN id that tester should listen for
-
-    // Channel timing parameters
-    const byte T1 = (0x2 << 6) | 47; // 0xAF (10 ms * 47 = 470 ms)
-    const byte T2 = (0x2 << 6) | 45; // 0xAD (10 ms * 45 = 450 ms)
-    const byte T3 = (0x1 << 6) | 5;  // 0x45 (1 ms * 5 = 5 ms)
-    const byte T4 = (0x3 << 6) | 10; // 0xCA (100 ms * 10 = 1 s)
-
     public void DumpEeprom(string filename)
     {
         SecurityAccess();
@@ -40,16 +29,16 @@ internal class MarelliAgdCluster : IDisposable
         {
             var bytesToRead = Math.Min(maxRead, eepromEnd - address + 1);
 
-            WriteFrameAndWaitForAck(
-                [0x10, 0x23, 0x00, HighByte(address), LowByte(address), (byte)bytesToRead]);
+            _tp20.SendPayloadWaitForAck(
+                [0x23, 0x00, Utils.HighByte(address), Utils.LowByte(address), (byte)bytesToRead]);
 
-            var kwpResponse = TP20.GetKwp2000ResponseAndSendAck(_canInterface, RxId, TxId);
+            var kwpResponse = _tp20.GetPayloadSendAck();
 
             eeprom.AddRange(kwpResponse.Skip(1));
         }
 
         Log.WriteLine("Disconnecting...");
-        _canInterface.WriteFrame(TxId, [0xA8]);
+        _tp20.Disconnect();
 
         Log.WriteLine($"EEPROM read complete. Total bytes read: {eeprom.Count}");
         File.WriteAllBytes(filename, [.. eeprom]);
@@ -63,86 +52,36 @@ internal class MarelliAgdCluster : IDisposable
         SecurityAccess();
 
         Log.WriteLine("Sending reboot command...");
-        _canInterface.WriteFrame(TxId, [0x10, 0x10, 0x84]);
+        _tp20.SendPayloadWaitForAck([0x10, 0x84]);
     }
 
     private void SecurityAccess()
     {
-        _canInterface.Open();
-
-        Log.WriteLine("Disconnecting...");
-        _canInterface.WriteFrame(TxId, [0xA8]);
-
-        Log.WriteLine("Teaching the TP RX ID 0x7AF...");
-        _canInterface.WriteFrame(
-            0x200 + TesterLogicalAddress,
-            [ClusterLogicalAddress, 0xC0, LowByte(TxId)]);
-
-        Log.WriteLine("Waiting for acknowledgment...");
-        _canInterface.WaitForMatchingFrame(ExactMatch(
-            0x200 + ClusterLogicalAddress,
-            [TesterLogicalAddress, 0xD0, LowByte(RxId)]));
-
-        Log.WriteLine("Sending desired channel parameters...");
-        _canInterface.WriteFrame(TxId, [0xA0, 0x0F, T1, T2, T3, T4]);
-
-        Log.WriteLine("Waiting for channel parameters acknowledgment...");
-        _ = WaitForMatchingFrame(PrefixMatch([0xA1]));
+        _tp20.Open();
 
         Log.WriteLine("Sending Security Access request...");
-        WriteFrameAndWaitForAck([0x10, 0x27, 0x03]);
-        var frame = WaitForMatchingFrameAndSendAck(PrefixMatch([0x10, 0x67, 0x03]));
+        _tp20.SendPayloadWaitForAck([0x27, 0x03]);
 
-        var challenge = frame.Data.Skip(3).ToArray();
+        var payload = _tp20.GetPayloadSendAck();
+        if (!payload.StartsWith(new byte[] { 0x67, 0x03 }))
+        {
+            throw new InvalidOperationException("Unexpected payload");
+        }
+
+        var challenge = payload.Skip(2).ToArray();
         Log.WriteLine($"Security Access challenge: {BitConverter.ToString(challenge)}");
         var response = ResponseFromChallenge(challenge);
         Log.WriteLine($"Security Access response: {BitConverter.ToString(response)}");
 
         Log.WriteLine("Sending Security Access response...");
-        WriteFrameAndWaitForAck(
-            [0x10, 0x27, 0x04, response[0], response[1], response[2], response[3]]);
-        WaitForMatchingFrameAndSendAck(ExactMatch([0x10, 0x67, 0x04, 0x34]));
-    }
+        _tp20.SendPayloadWaitForAck(
+            [0x27, 0x04, response[0], response[1], response[2], response[3]]);
 
-    private static Predicate<byte[]> ExactMatch(byte[] data) =>
-        b => b.SequenceEqual(data);
-
-    private static Predicate<byte[]> PrefixMatch(byte[] prefix) =>
-        b => b.StartsWith(prefix);
-
-    private static Predicate<CanFrame> ExactMatch(ushort id, byte[] data) =>
-        f => f.Id == id && ExactMatch(data)(f.Data);
-
-    private static Predicate<CanFrame> PrefixMatch(ushort id, byte[] prefix) =>
-        f => f.Id == id && PrefixMatch(prefix)(f.Data);
-
-    private void WriteFrameAndWaitForAck(byte[] data)
-    {
-        _canInterface.WriteFrame(TxId, data);
-        WaitForAck();
-    }
-
-    private CanFrame WaitForMatchingFrame(Predicate<byte[]> predicate)
-    {
-        return _canInterface.WaitForMatchingFrame(
-            f => f.Id == RxId && predicate(f.Data));
-    }
-
-    private CanFrame WaitForMatchingFrameAndSendAck(Predicate<byte[]> predicate)
-    {
-        var frame = WaitForMatchingFrame(predicate);
-        SendAck();
-        return frame;
-    }
-
-    private void SendAck()
-    {
-        _canInterface.WriteFrame(TxId, [0xB1]);
-    }
-
-    private void WaitForAck()
-    {
-        _canInterface.WaitForMatchingFrame(ExactMatch(RxId, [0xB1]));
+        payload = _tp20.GetPayloadSendAck();
+        if (!payload.StartsWith(new byte[] { 0x67, 0x04, 0x34 }))
+        {
+            throw new InvalidOperationException("Unexpected payload");
+        }
     }
 
     private static byte[] ResponseFromChallenge(byte[] challenge)
@@ -173,36 +112,50 @@ internal class MarelliAgdCluster : IDisposable
         return Utils.GetBytesBE(value);
     }
 
-    public static byte LowByte(ushort value) =>
-        (byte)(value & 0x00FF);
+    const byte TesterLogicalAddress = 0x0F;
+    const byte ClusterLogicalAddress = 0x07;
+    const ushort TxId = 0x7AF; // CAN id that tester should transmit
+    const ushort RxId = 0x7A7; // CAN id that tester should listen for
 
-    public static byte HighByte(ushort value) =>
-        (byte)(value >> 8);
+    // Channel parameters
+    const byte BlockSize = 0x0F;
+    const byte T1 = (0x2 << 6) | 47; // 0xAF (10 ms * 47 = 470 ms)
+    const byte T2 = (0x2 << 6) | 45; // 0xAD (10 ms * 45 = 450 ms)
+    const byte T3 = (0x1 << 6) | 5;  // 0x45 (1 ms * 5 = 5 ms)
+    const byte T4 = (0x3 << 6) | 10; // 0xCA (100 ms * 10 = 1 s)
 
-    private readonly ISlCanInterface _canInterface;
-    private bool disposedValue;
+    private readonly ITP20 _tp20;
 
     public MarelliAgdCluster(IInterface @interface, bool verbose)
     {
-        _canInterface = new SlCanInterface(
+        var canInterface = new SlCanInterface(
             @interface,
             listenIds: [0x200+ ClusterLogicalAddress, 0x200 + TesterLogicalAddress, RxId, TxId],
             verbose: verbose);
+        _tp20 = new TP20(
+            canInterface,
+            TesterLogicalAddress,
+            ClusterLogicalAddress,
+            TxId,
+            RxId,
+            [BlockSize, T1, T2, T3, T4]);
     }
+
+    private bool _isDisposed;
 
     protected virtual void Dispose(bool disposing)
     {
-        if (!disposedValue)
+        if (!_isDisposed)
         {
             if (disposing)
             {
-                _canInterface.Dispose();
+                _tp20.Dispose();
                 // TODO: dispose managed state (managed objects)
             }
 
             // TODO: free unmanaged resources (unmanaged objects) and override finalizer
             // TODO: set large fields to null
-            disposedValue = true;
+            _isDisposed = true;
         }
     }
 
