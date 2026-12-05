@@ -532,7 +532,15 @@ partial class MarelliCluster : ICluster
         _kwp1281.KwpCommon.Interface.SetBaudRate(10400);
         Thread.Sleep(50);
 
-        byte[] secret = [(byte)'G', (byte)'O', (byte)'U', (byte)'R', (byte)'O', (byte)'N'];
+        byte[] secret;
+        if (_ecuInfo.Contains("M73 D02", StringComparison.Ordinal))
+        {
+            secret = [0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+        }
+        else
+        {
+            secret = [(byte)'G', (byte)'O', (byte)'U', (byte)'R', (byte)'O', (byte)'N'];
+        }
 
         // Any values for p0/p1 will work as long as hi/lo are calculated correctly
         byte p0 = 0;
@@ -673,6 +681,7 @@ partial class MarelliCluster : ICluster
         "8N1920930E  KOMBI+WEGFAHRS. M73 D10",  // Audi TT
         "8N1920930J  KOMBI+WEGFAHRS. M73 D56",  // Audi TT
         "8N1920930Q  KOMBI+WEGFAHRS. M73 D14",  // Audi TT
+        "8N1920980   KOMBI+WEGFAHRS. M73 D02",  // Audi TT (needs 0xFF unlock frame)
         "8N1920980A  KOMBI+WEGFAHRS. M73 D04",  // Audi TT (needs unlock frame)
         "8N1920980E  KOMBI+WEGFAHRS. M73 D14",  // Audi TT
         "8N2919910A  KOMBI+WEGFAHRS. M73 D29",  // Audi TT
