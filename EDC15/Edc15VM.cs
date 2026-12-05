@@ -96,8 +96,9 @@ public class Edc15VM
             Log.WriteLine($"Saved EEPROM to {saveTo}");
         }
 
-        // Now write any supplied values, via the batched 0xA9/0xAA "write N bytes" commands
-        // (WriteEepromBatched, grouped by EEPROM page and chunked to <=255 pairs). This is the
+        // Now write any supplied values, via the loader's 0xA9/0xAA "write N bytes" commands
+        // (WriteEepromBatched, grouped by EEPROM page, one pair per command -- see its doc
+        // comment for why more than one pair per command is unsafe). This is the
         // only write path now -- the stock loader's one-byte-per-command 0xA7/0xA8 path (and the
         // stock Loader.bin itself) were removed once the batched loader became the single EEPROM
         // loader for both reads and writes. VerboseLog=false routes SendMessage/ReceiveMessage's
@@ -930,15 +931,28 @@ public class Edc15VM
     /// <summary>
     /// Writes addressValuePairs to EEPROM using the loader's 0xA9/0xAA batched "write N bytes"
     /// commands (Loader-EEPROM.bin). Pairs are grouped into maximal runs of the same EEPROM page (address &lt;=
-    /// 0xFF =&gt; page 0, else page 1), preserving the caller's original order across runs,
-    /// and each run is further chunked to at most 255 pairs -- the loader's count parameter
-    /// (E3W0/E3W1's R4, moved in from a single byte in the command buffer) can't represent
-    /// more than that in one command.
+    /// 0xFF =&gt; page 0, else page 1), preserving the caller's original order across runs.
+    ///
+    /// <para>Each run is currently sent ONE PAIR PER COMMAND (count = 1), not as one big
+    /// multi-pair command, even though the loader accepts up to 255. The loader reads the pairs
+    /// straight out of the UART's single-byte receive buffer and never reads it while it is
+    /// ack-polling the serial EEPROM after a write (up to ~5-10 ms, E324/E356's ready poll).
+    /// KwpCommon.WriteBytes streams its bytes back-to-back (~1 ms apiece), so with 2+ pairs in
+    /// one command the next pair's address AND value bytes arrive during that poll: the first
+    /// is overrun by the second, the loader's pairing slips by a byte, it ends up blocked in
+    /// E192 waiting for a value byte that never comes, and the ECU is wedged in the loader
+    /// (no final ACK, host timeout, ECU won't answer a wakeup until power-cycled). Worse, with
+    /// more pairs a slipped pairing could write wrong values to wrong addresses. One pair per
+    /// command restores the old single-byte A7/A8 timing, where the ACK + next-command round
+    /// trip (~10 ms) always gives the EEPROM time to finish its write before the next pair is
+    /// sent. Going faster needs either a loader that buffers/reads the pairs between writes or
+    /// a host-side pause after every pair that is longer than the EEPROM's worst-case write
+    /// time.</para>
     /// </summary>
     private void WriteEepromBatched(
         KW2000Dialog kwp2000, List<KeyValuePair<ushort, byte>> addressValuePairs)
     {
-        const int maxPairsPerChunk = 255;
+        const int maxPairsPerChunk = 1; // See the method doc comment -- do not raise without pacing.
 
         var i = 0;
         while (i < addressValuePairs.Count)
