@@ -254,13 +254,30 @@ public static class Edc15Checksum
                 $"the checksum model failed while correcting ({ex.Message}). The image was NOT modified.");
         }
 
-        var words = report.Checks
-            .Where(c => c.FixAt is { } at && !image.AsSpan(at, 4).SequenceEqual(fixedImage.AsSpan(at, 4)))
-            .Select(c => c.FixAt!.Value)
-            .Distinct()
-            .Count();
+        var words = CorrectionWords(report)
+            .Count(at => !image.AsSpan(at, 4).SequenceEqual(fixedImage.AsSpan(at, 4)));
         Array.Copy(fixedImage, image, image.Length);
         return WithCorrection(result, true, words, "");
+    }
+
+    /// <summary>Every dword <see cref="Correct"/> may write: each check's correction word,
+    /// plus the spare dword of each shared-tail pair.</summary>
+    private static HashSet<int> CorrectionWords(Report report)
+    {
+        var words = new HashSet<int>();
+        foreach (var c in report.Checks)
+        {
+            if (c.FixAt is not { } at)
+            {
+                continue;
+            }
+            words.Add(at);
+            if (SharedTailPair(report.Checks, at, out _, out var chain))
+            {
+                words.Add(chain.Ranges[^2].Stop - 4);
+            }
+        }
+        return words;
     }
 
     private static Result WithCorrection(Result r, bool corrected, int words, string refused) => new()
@@ -957,7 +974,12 @@ public static class Edc15Checksum
             var seedAt = new Memory(data, dpp).FileOffset(0);
             var check = LateCheck(
                 data, [dpp], [(0, end)], (U16(data, seedAt), U16(data, seedAt + 2)), (a, b), "code high half");
-            if (rep.Checks.Any(c => c.FixAt == check.FixAt))
+            // Skip only an exact duplicate. A check that ends on the same word but wants
+            // different bytes is a second constraint: it must stay visible to Verify, and
+            // Correct refuses it unless it is a shared-tail pair.
+            if (rep.Checks.Any(c => c.FixAt == check.FixAt
+                    && c.Want is { } w && check.Want is { } cw && w.AsSpan().SequenceEqual(cw)
+                    && c.Ranges.SequenceEqual(check.Ranges)))
             {
                 continue;
             }
@@ -1251,6 +1273,12 @@ public static class Edc15Checksum
     //      from (the worker is a bijection once its data is fixed);
     //   3. solve the spare dword so the chain's earlier ranges land on that state.
     // Every step is re-verified by a forward run before anything is written.
+    //
+    // A solution exists because, in these images, the chain's last range IS the standalone
+    // computation: it starts from the standalone check's seed (after the chain's adjustments)
+    // and its end state is mapped onto 0xEFCD8631 by the post-adjustments. The worker is not
+    // onto in general (a step can have no predecessor), so a chain without that structure may
+    // have no solution; the forward re-check then fails and Correct refuses.
 
     private static bool SharedTailPair(
         IReadOnlyList<Check> checks, int at, out Check standalone, out Check chain)

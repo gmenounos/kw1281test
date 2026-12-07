@@ -220,6 +220,71 @@ public class Edc15ChecksumTests
     }
 
     [TestMethod]
+    public void TwoChecksWantingDifferentBytesAtOneWordAreBothKeptAndCorrectionRefuses()
+    {
+        var image = SyntheticImage(0x50000);
+        StandaloneHighHalf.CopyTo(image, 0x20000);
+        // the same routine against different constants: same range, same correction word
+        var other = (byte[])StandaloneHighHalf.Clone();
+        other[34] = 0x11; other[35] = 0x11; other[38] = 0x22; other[39] = 0x22;
+        other.CopyTo(image, 0x20100);
+        var before = (byte[])image.Clone();
+
+        Edc15Checksum.Verify(image).Checks.Count(c => c.Label == "code high half").ShouldBe(2);
+        var result = Edc15Checksum.VerifyAndCorrect(image);
+
+        result.Corrected.ShouldBeFalse();
+        result.RefusedReason.ShouldContain("0x0FFFC");
+        image.ShouldBe(before);
+    }
+
+    // A second driver whose chain is the code halves: 0x0000..0x8000 through DPP 20H/21H, then
+    // 0x8000..0xFFFE through DPP 22H/23H, then adjustments mapping the standalone check's
+    // constants (1234H/5678H) onto 0xEFCD8631. As in the real images, the chain's high half is
+    // the standalone computation, and both end on the same word (0xFFFC).
+    // MOV R1,#8631H ; MOV R6,#0EFCDH ; SCXT DPP0,#20H ; SCXT DPP1,#21H ; MOV R3,#0 ;
+    // MOV R0,#8000H ; CALLS ; SCXT DPP0,#22H ; SCXT DPP1,#23H ; MOV R3,#0 ; MOV R0,#7FFEH ;
+    // CALLS ; ADD R1,#73FDH ; ADD R6,#9955H ; SUB R1,#8631H ; SUBC R6,#0EFCDH ; RETS
+    private static readonly byte[] CodeChainDriver =
+    [
+        0xE6, 0xF1, 0x31, 0x86, 0xE6, 0xF6, 0xCD, 0xEF, 0xC6, 0x00, 0x20, 0x00, 0xC6, 0x01, 0x21, 0x00,
+        0xE0, 0x03, 0xE6, 0xF0, 0x00, 0x80, 0xDA, 0x00, 0x84, 0x15,
+        0xC6, 0x00, 0x22, 0x00, 0xC6, 0x01, 0x23, 0x00, 0xE0, 0x03, 0xE6, 0xF0, 0xFE, 0x7F,
+        0xDA, 0x00, 0x84, 0x15, 0x06, 0xF1, 0xFD, 0x73, 0x06, 0xF6, 0x55, 0x99,
+        0x26, 0xF1, 0x31, 0x86, 0x36, 0xF6, 0xCD, 0xEF, 0xDB, 0x00,
+    ];
+
+    [TestMethod]
+    public void AChainAndTheStandaloneCheckSharingOneWordAreSolvedTogether()
+    {
+        var image = SyntheticImage(0x50000);
+        StandaloneHighHalf.CopyTo(image, 0x20000);
+        const int chainDriver = 0x10400;
+        for (var i = chainDriver; i < chainDriver + 0x200; i += 2)
+        {
+            image[i] = 0xCC;
+            image[i + 1] = 0x00;
+        }
+        CodeChainDriver.CopyTo(image, chainDriver);
+        var before = (byte[])image.Clone();
+
+        var result = Edc15Checksum.VerifyAndCorrect(image);
+
+        result.Corrected.ShouldBeTrue(result.RefusedReason);
+        Edc15Checksum.Verify(image).Valid.ShouldBeTrue();
+        // the dataset's header and body words, the shared word, and the chain's spare dword
+        int[] words = [0x50B7C, 0x5BFFC, 0xFFFC, 0x7FFC];
+        result.WordsCorrected.ShouldBe(words.Length);
+        for (var i = 0; i < Size; i++)
+        {
+            if (image[i] != before[i])
+            {
+                words.ShouldContain(w => w <= i && i < w + 4, $"changed 0x{i:X5}");
+            }
+        }
+    }
+
+    [TestMethod]
     [DataRow(new byte[] { 0xC6, 0x02, 0x24, 0x00 }, "SCXT", "DPP2, #24H")]
     [DataRow(new byte[] { 0xFC, 0x02 }, "POP", "DPP2")]
     [DataRow(new byte[] { 0xF2, 0xF1, 0x00, 0xFE }, "MOV", "R1, DPP0")]
