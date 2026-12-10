@@ -687,6 +687,7 @@ partial class MarelliCluster : ICluster
         "8N1920980E  KOMBI+WEGFAHRS. M73 D14",  // Audi TT
         "8N2919910A  KOMBI+WEGFAHRS. M73 D29",  // Audi TT
         "8N2920930C  KOMBI+WEGFAHRS. M73 D55",  // Audi TT
+        "8N2920930E  KOMBI+WEGFAHRS. M73 D02",  // Audi TT (needs 0xFF unlock frame)
         "8N2920930G  KOMBI+WEGFAHRS. M73 D07",  // Audi TT (needs unlock frame)
         "8N2920930G  KOMBI+WEGFAHRS. M73 D08",  // Audi TT (needs unlock frame)
         "8N2920980A  KOMBI+WEGFAHRS. M73 D14",  // Audi TT
