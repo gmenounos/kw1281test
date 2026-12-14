@@ -346,3 +346,4 @@ healthchecksdb
 .DS_Store
 /.qwen
 /PublishToPi.ps1
+/PublishToWin.ps1
