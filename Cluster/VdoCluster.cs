@@ -1,6 +1,7 @@
 ﻿using BitFab.KW1281Test.Blocks;
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -193,6 +194,18 @@ internal class VdoCluster : ICluster
                 {
                     Log.WriteLine($"{variation:X2}: {DumpMixedContent(block)}");
                 }
+                else if (variation is 0x02)
+                {
+                    var romDate = DecodeRomBuildDate(block.Body);
+                    if (romDate is not null)
+                    {
+                        Log.WriteLine($"{variation:X2}: {romDate}");
+                    }
+                    else
+                    {
+                        Log.WriteLine($"{variation:X2}: {DumpBinaryContent(block)}");
+                    }
+                }
                 else
                 {
                     Log.WriteLine($"{variation:X2}: {DumpBinaryContent(block)}");
@@ -202,6 +215,40 @@ internal class VdoCluster : ICluster
         }
 
         return versionBlocks;
+    }
+
+    /// <summary>
+    /// Decodes the six-byte payload returned by custom command $84 $02.
+    /// Layout: DD MM YY HH MM SS (binary values; YY is years since 2000).
+    /// Example: 13 0B 08 0A 35 16 -> "2008-11-19 10:53:22".
+    /// Returns null if the payload is missing or not a valid timestamp.
+    /// </summary>
+    private static string? DecodeRomBuildDate(IReadOnlyList<byte>? body)
+    {
+        if (body is null || body.Count != 6)
+        {
+            return null;
+        }
+
+        var day = body[0];
+        var month = body[1];
+        var year = 2000 + body[2];
+        var hour = body[3];
+        var minute = body[4];
+        var second = body[5];
+
+        if (month is < 1 or > 12 ||
+            day < 1 || day > DateTime.DaysInMonth(year, month) ||
+            hour > 23 || minute > 59 || second > 59)
+        {
+            return null;
+        }
+
+        var timestamp = new DateTime(
+            year, month, day, hour, minute, second, DateTimeKind.Unspecified);
+
+        return timestamp.ToString(
+            "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
     }
 
     public void CustomReset()
@@ -412,7 +459,7 @@ internal class VdoCluster : ICluster
             {
                 Log.WriteLine(
                     $"Unlock code for software version '{softwareVersion}' is{Utils.Dump(unlockCode)}");
-                if (unlockCodes.Length > 1)
+                if (unlockCodes.Count > 1)
                 {
                     Log.WriteLine("Please report this to the program author.");
                 }
@@ -572,7 +619,7 @@ internal class VdoCluster : ICluster
     /// Different cluster models have different unlock codes. Return the appropriate one based
     /// on the cluster's software version.
     /// </summary>
-    internal static byte[][] GetClusterUnlockCodes(string softwareVersion)
+    internal static List<byte[]> GetClusterUnlockCodes(string softwareVersion)
     {
         switch(softwareVersion)
         {
@@ -705,6 +752,50 @@ internal class VdoCluster : ICluster
         }
     }
 
+    /// <summary>
+    /// Exact 20-byte platform strings returned by custom command $84 $03, mapped to every
+    /// distinct $9D unlock code observed for that exact string in the ROM dumps. Entries are
+    /// ordered/grouped by the unlock code value.
+    /// </summary>
+    private static readonly Dictionary<string, byte[][]> FamilyUnlockCodes =
+        new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["VW/T5 LL M07+ Maske "] = [[0x00, 0x07, 0x43, 0x35]], // VT5P07LL 09.00
+
+            ["PQ24_2 LM Serie     "] = [[0x31, 0x39, 0x34, 0x46]], // VSQX01LM 01.00
+
+            ["B5-Lingyu-MH Maske  "] = [[0x32, 0x31, 0x36, 0x31]], // VCLM09MH 09.00
+
+            ["China Bora 07 Maske "] = [[0x33, 0x34, 0x46, 0x4A]], // VCB07LL 09.00
+
+            ["PQ24_7 HL Flash     "] = [[0x34, 0x3F, 0x43, 0x39]], // VQMJ07HH 08.40
+            ["PQ24_7 LM CDVZ Flash"] = [[0x34, 0x3F, 0x43, 0x39]], // VQMJ07LM 08.40
+            ["PQ24_7 LM CDVZ Maske"] = [[0x34, 0x3F, 0x43, 0x39]], // VQMJ07LM 09.00
+
+            ["PQ24_6 LM Serie     "] = [[0x35, 0x3D, 0x47, 0x3E]], // VQMJ06LM 09.00
+
+            ["VW/Sk MH Serie/Flash"] = [[0x36, 0x3D, 0x3E, 0x47],  // VWK501MH 00.88
+                                        [0x39, 0x34, 0x34, 0x40]], // VWK501MH 00.92 / 01.10
+            ["VW/Sk MH Serie/Maske"] = [[0x36, 0x3D, 0x3E, 0x47]], // VWK501MH 01.00
+
+            ["VW/Sk MH Maske-Serie"] = [[0x38, 0x37, 0x3E, 0x31]], // VWK502MH 09.00
+
+            ["B5/A+ ML/HL Serie M."] = [[0x3A, 0x39, 0x31, 0x43]], // VBKX00MH 01.00
+
+            ["VW/T5 LL M07 ROM    "] = [[0x3B, 0x3A, 0x37, 0x3E]], // VT5M07LL 09.00
+
+            ["Skoda Superb MJ07   "] = [[0x3E, 0x35, 0x3D, 0x3A]], // KB5M07HH 08.10 / 09.00
+            ["VW/Sk LL ROM-Maske  "] = [[0x3E, 0x35, 0x3D, 0x3A]], // VWK503LL 09.00
+            ["VW/Sk MH ROM-Maske  "] = [[0x3E, 0x35, 0x3D, 0x3A]], // VWK503MH 09.00
+
+            ["A4 Mex ML Masken SW "] = [[0x3E, 0x47, 0x3D, 0x48]], // VMMJ08MH 09.00
+
+            ["PQ24_2 LM KW18/02   "] = [[0x43, 0x43, 0x3D, 0x37]], // VSQX01LM 01.10
+
+            ["SK25 HL Serie Maske "] = [[0x47, 0x3F, 0x39, 0x44]], // K5MJ07HH 09.00
+            ["SK25 LM Serie Flash2"] = [[0x47, 0x3F, 0x39, 0x44]], // K5MJ07LM 08.10
+        };
+
     private static string SoftwareVersionToString(List<byte> versionBytes)
     {
         if (versionBytes.Count < 9 || versionBytes.Count > 10)
@@ -716,7 +807,7 @@ internal class VdoCluster : ICluster
         return $"{asciiPart} {versionBytes[^1]:X2}.{versionBytes[^2]:X2}";
     }
 
-    internal static readonly byte[][] ClusterUnlockCodes =
+    internal static readonly List<byte[]> ClusterUnlockCodes =
     [
         [0x00, 0x00, 0x00, 0x00],
         [0x00, 0x00, 0x03, 0x02],

@@ -46,11 +46,11 @@ namespace BitFab.KW1281Test.Tests.Cluster
             var actualUnlockCodes = VdoCluster.GetClusterUnlockCodes(softwareVersion);
             if (unlockCode == null)
             {
-                actualUnlockCodes.Length.ShouldBeGreaterThan(1);
+                actualUnlockCodes.Count.ShouldBeGreaterThan(1);
             }
             else
             {
-                actualUnlockCodes.Length.ShouldBe(1);
+                actualUnlockCodes.Count.ShouldBe(1);
                 actualUnlockCodes[0].ShouldBe(unlockCode);
             }
         }
