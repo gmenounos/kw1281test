@@ -1,55 +1,42 @@
-# Release notes since v1.0.11
+# Release notes since v1.0.12
 
-This release includes all committed changes after `v1.0.11`.
+This release includes all committed changes after `v1.0.12`.
 
 ## Highlights
 
-- Replaced the EDC15 V4.1 checksum heuristics with verification and correction based on each image's own verify driver.
-- Fixed EDC15 EEPROM writes that could hang the loader or write values to incorrect addresses.
-- Added support for Audi TT M73 D02 clusters using part number `8N1920980`.
-- Refactored the VW TP2.0 transport code for reuse and stronger frame assembly validation.
-
-## EDC15 V4.1 flash checksums
-
-EDC15 checksum verification now decodes the C166 verify driver embedded in each image instead of relying on fixed region tables. The new model supports the classic and late-production-driver variants, including:
-
-- DPP stack state, active-dataset setup, and carry-over between ranges.
-- Classic DPP2 page sweeps and R0 end offsets with worker overshoot.
-- Every dataset in an image, since any dataset may be active.
-- Late-PD RAM-crossed sweeps, image-derived accumulator bases, and 64-bit comparisons.
-- Images with a standalone high-half check and images that require the standalone and code-half checks to be corrected together.
-
-Checksum results now describe the image's actual verify-driver checks rather than estimated region matches. Flash dumps warn when a supported image fails one or more checks, while images whose driver cannot be read report the reason verification was unavailable.
-
-Correction is deliberately conservative. It uses the four-byte correction words expected by the ECU and refuses to modify the image when:
-
-- A checksum-worker call is not accounted for.
-- A dataset is missing its header or body check.
-- Different checks require conflicting bytes at the same address.
-- The corrected image does not converge to valid checksums.
-
-A refused correction leaves the input unchanged, and flashing stops before the ECU is contacted. The implementation was checked against 17 OEM images and is covered by synthetic-image unit tests through the public API.
-
-## EDC15 EEPROM write reliability
-
-EDC15 EEPROM writes now send one address/value pair per `0xA9`/`0xAA` loader command instead of batching multiple pairs in one command.
-
-The loader polls the serial EEPROM after each write without reading the UART receive buffer. Sending the next pair during that interval could overrun the one-byte buffer, cause the loader to lose pairing synchronization, and leave it waiting indefinitely. Depending on how synchronization slipped, it could also write the wrong values to the wrong addresses.
-
-One-pair commands restore an ACK-and-command round trip between writes, allowing each EEPROM operation to finish before the next pair is transmitted. The loader remains unchanged, and the pre-write EEPROM backup is retained when requested.
+- Added Marelli M73 support for two more Audi cluster variants.
+- Added support for an immobilizer-equipped Audi A4 B5 VDO cluster.
+- Corrected the VDO Level 7 secret used with `06 00` seeds.
+- Improved VDO ROM diagnostic output and added ROM-family unlock reference data.
+- Hardened EDC15 checksum verification and correction for overlapping check constraints.
 
 ## Cluster support
 
-Added Audi TT Marelli M73 D02 support for:
+### Marelli M73
 
-- `8N1920980   KOMBI+WEGFAHRS. M73 D02`
+- Added `8D0920900M  KOMBI+WEGFAHRS. M73 D55`, used in the 2001 Audi A4 B5.
+- Added `8N2920930E  KOMBI+WEGFAHRS. M73 D02`, used in the Audi TT. This variant uses the D02-specific `0xFF` unlock frame.
 
-This variant uses the cluster-specific unlock frame required by the D02 firmware and is now recognized by the Marelli cluster support.
+### Audi A4 B5 VDO
 
-## VW TP2.0 improvements
+- Added support for `8D0919861H D15` clusters, which are Audi A4 B5 clusters with an immobilizer (#238).
+- Immobilizer-equipped `B5-K` clusters are now distinguished from the dedicated no-immobilizer path and handled by the regular VDO cluster implementation.
+- Added the `$00 $00 C $01` software-version mapping to the cluster unlock code used by the D15 variant.
 
-- Introduced an `ITP20` transport interface for reusable VW TP2.0 communication.
-- Moved AGD cluster communication onto the shared TP2.0 implementation.
-- Added reusable CAN-backed KWP1281 interface infrastructure and supporting big-endian helpers.
-- Validated incoming fragment prefixes, sequence numbers, ordering, and final-frame placement before assembling a payload.
-- Added clearer SLCAN frame-matching helpers and centralized channel setup parameters.
+## VDO diagnostics and authentication
+
+- ROM build dates returned by custom command `$84 $02` are decoded from `DD MM YY HH MM SS` binary values and displayed as an ISO-style timestamp. Missing or invalid payloads continue to use the existing binary dump format.
+- The access-level 7 secret for `06 00` seeds was corrected (#239).
+- Added an internal dictionary of observed VDO ROM-family strings and their associated unlock codes. This reference data is not yet connected to the automatic unlock workflow.
+
+## EDC15 checksum safety
+
+- Standalone high-half checks are no longer discarded merely because another check targets the same correction word. Only exact duplicate checks are skipped; differing constraints remain visible to verification.
+- Checksum correction refuses conflicting constraints unless they can be solved as a supported shared-tail pair, leaving the image unchanged.
+- `WordsCorrected` now includes the spare dword written while solving a supported shared-tail pair, so the reported count matches all changed correction words.
+- Added synthetic-image regression coverage for conflicting checks and shared-tail correction.
+
+## Maintenance
+
+- Updated the README contributor acknowledgements.
+- Added the Windows publish helper script to `.gitignore`.
