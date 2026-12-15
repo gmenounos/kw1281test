@@ -11,6 +11,13 @@ Windows 10/11.
 
 You can download a precompiled version for Windows, macOS and Linux from the Releases page: https://github.com/gmenounos/kw1281test/releases/
 
+##### Optional GUI
+
+[`gui/`](gui/) contains an optional desktop front-end: a Python/tkinter wrapper (standard
+library only) that lists your cable's serial ports, builds any of the commands below from a
+form, streams the output live, and shows the equivalent command line before it runs. It drives
+this same executable — no protocol code is duplicated.
+
 Otherwise, here's how to build it yourself:
 
 ##### Compiling the tool

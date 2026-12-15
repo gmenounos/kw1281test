@@ -1,0 +1,7 @@
+bin/
+dumps/
+__pycache__/
+*.pyc
+settings.json
+KW1281Test.log
+tests/shot_*.png
