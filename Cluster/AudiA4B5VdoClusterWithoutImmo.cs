@@ -35,31 +35,6 @@ namespace BitFab.KW1281Test.Cluster;
 /// </summary>
 internal class AudiA4B5VdoClusterWithoutImmo : ICluster
 {
-    public static bool IsB5Kombi(string ident)
-    {
-        return ident.Contains("B5_K") || // UK-NSI
-            ident.Contains("B5-K"); // VDO
-    }
-
-    public static bool IsSupported(string ident, out string reasonNotSupported)
-    {
-        if (ident.Contains("B5-K")) // VDO
-        {
-            reasonNotSupported = string.Empty;
-            return true;
-        }
-        else if (ident.Contains("B5_K")) // UK-NSI
-        {
-            reasonNotSupported = "UK-NSI clusters are not supported";
-            return false;
-        }
-        else
-        {
-            reasonNotSupported = "Not a VDO B5 cluster";
-            return false;
-        }
-    }
-
     public void UnlockForEepromReadWrite()
     {
         Log.WriteLine("Sending custom login block to switch Mode");

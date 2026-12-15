@@ -1673,9 +1673,10 @@ internal partial class Tester
 
         ICluster cluster;
 
-        if (AudiA4B5VdoClusterWithoutImmo.IsB5Kombi(ident))
+        if (AudiA4B5VdoCluster.IsB5Kombi(ident) &&
+            !AudiA4B5VdoCluster.HasImmobilizer(ecuInfo.Text))
         {
-            if (!AudiA4B5VdoClusterWithoutImmo.IsSupported(ident, out string reasonNotSupported))
+            if (!AudiA4B5VdoCluster.IsSupported(ident, out string reasonNotSupported))
             {
                 Log.WriteLine(reasonNotSupported);
                 throw new UnableToProceedException();
@@ -1784,9 +1785,10 @@ internal partial class Tester
     {
         var ident = Utils.FirstIdentLine(ecuInfo);
 
-        if (AudiA4B5VdoClusterWithoutImmo.IsB5Kombi(ident))
+        if (AudiA4B5VdoCluster.IsB5Kombi(ident) &&
+            !AudiA4B5VdoCluster.HasImmobilizer(ecuInfo.Text))
         {
-            if (!AudiA4B5VdoClusterWithoutImmo.IsSupported(ident, out string reasonNotSupported))
+            if (!AudiA4B5VdoCluster.IsSupported(ident, out string reasonNotSupported))
             {
                 Log.WriteLine(reasonNotSupported);
                 throw new UnableToProceedException();

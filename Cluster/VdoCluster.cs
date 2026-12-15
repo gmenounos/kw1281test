@@ -639,6 +639,7 @@ internal class VdoCluster : ICluster
                 return [[0x02, 0x03, 0x05, 0x09]];
 
             case "$00 $00 $13 $01": // 8D0919880M D02
+            case "$00 $00 C $01":   // 8D0919861H D15
                 return [[0x09, 0x06, 0x05, 0x02]];
 
             case "VSQX01LM 01.00": // 6Q0920800 V11
@@ -796,7 +797,7 @@ internal class VdoCluster : ICluster
             ["SK25 LM Serie Flash2"] = [[0x47, 0x3F, 0x39, 0x44]], // K5MJ07LM 08.10
         };
 
-    private static string SoftwareVersionToString(List<byte> versionBytes)
+    internal static string SoftwareVersionToString(List<byte> versionBytes)
     {
         if (versionBytes.Count < 9 || versionBytes.Count > 10)
         {

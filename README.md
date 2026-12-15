@@ -217,3 +217,4 @@ COMMAND =
     - [magna413](https://github.com/magna413)
     - [bbear3d](https://github.com/bbear3d)
     - [Aleš Veigend](https://github.com/veigy)
+    - [kowodavi](https://github.com/kowodavi)

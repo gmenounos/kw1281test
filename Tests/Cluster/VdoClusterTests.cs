@@ -123,5 +123,13 @@ namespace BitFab.KW1281Test.Tests.Cluster
                 seenCodes.Add(codeString);
             }
         }
+
+        [TestMethod]
+        [DataRow(new byte[] { 0x00, 0x00, 0x43, 0x01 }, "$00 $00 C $01")]
+        public void SoftwareVersionToString_FormatsVersionCorrectly(
+            byte[] versionBytes, string versionString)
+        {
+            VdoCluster.SoftwareVersionToString([.. versionBytes]).ShouldBe(versionString);
+        }
     }
 }
