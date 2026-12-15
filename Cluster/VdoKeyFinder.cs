@@ -102,7 +102,7 @@ public static class VdoKeyFinder
         [0x00, 0x00, 0x00, 0x00],  // AccessLevel 4 (unknown/unused)
         [0x00, 0x00, 0x00, 0x00],  // AccessLevel 5 (unknown/unused)
         [0x00, 0x00, 0x00, 0x00],  // AccessLevel 6 (unknown/unused)
-        [0x2b, 0x3a, 0x58, 0x41]    // AccessLevel 7 (confirmed)
+        [0x2b, 0x3a, 0x58, 0x71]   // AccessLevel 7 (confirmed)
     ];
 
     /// <summary>
