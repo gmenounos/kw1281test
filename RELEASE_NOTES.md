@@ -1,7 +1,3 @@
-# Release notes since v1.0.13
-
-No commits have been added after `v1.0.13`. These notes also include the current uncommitted changes, which prepare version `1.0.14`.
-
 ## Highlights
 
 - Expanded support for Audi C5-family clusters across EEPROM access, memory dumps, and reset commands.
