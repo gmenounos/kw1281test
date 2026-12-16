@@ -653,6 +653,7 @@ partial class MarelliCluster : ICluster
         "1C0920906",    // Beetle 1C0920906A, 1C0920906F M73 V03
         "8N1919860C  KOMBI+WEGFAHRS. M73 D22",  // Audi TT
         "8N1919860C  KOMBI+WEGFAHRS. M73 D23",  // Audi TT
+        "8N1920880A  KOMBI+WEGFAHRS. M73 D24",  // Audi TT
         "8N1919880E  KOMBI+WEGFAHRS. M73 D23",  // Audi TT
         "8N1920930B  KOMBI+WEGFAHRS. M73 D23",  // Audi TT
     ];
