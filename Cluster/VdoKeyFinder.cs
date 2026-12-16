@@ -87,22 +87,18 @@ public static class VdoKeyFinder
     ];
 
     /// <summary>
-    /// Table of secrets, one for each access level. Only AccessLevel 7 is confirmed —
-    /// brute-forced against a real seed/key pair captured from an Audi C5 cluster, then
-    /// independently verified against three more real pairs from separate sessions on the
-    /// same cluster (also the only level kw1281test ever requests). Levels 0-6 are
-    /// unknown/unused placeholders — do not trust them.
+    /// Table of secrets, one for each access level.
     /// </summary>
     private static readonly byte[][] Secrets0600 =
     [
-        [0x00, 0x00, 0x00, 0x00],  // AccessLevel 0 (unknown/unused)
-        [0x00, 0x00, 0x00, 0x00],  // AccessLevel 1 (unknown/unused)
-        [0x00, 0x00, 0x00, 0x00],  // AccessLevel 2 (unknown/unused)
-        [0x00, 0x00, 0x00, 0x00],  // AccessLevel 3 (unknown/unused)
-        [0x00, 0x00, 0x00, 0x00],  // AccessLevel 4 (unknown/unused)
-        [0x00, 0x00, 0x00, 0x00],  // AccessLevel 5 (unknown/unused)
-        [0x00, 0x00, 0x00, 0x00],  // AccessLevel 6 (unknown/unused)
-        [0x2b, 0x3a, 0x58, 0x71]   // AccessLevel 7 (confirmed)
+        [0xca, 0x73, 0x4f, 0xae],  // AccessLevel 0
+        [0x53, 0xcd, 0x2e, 0xb6],
+        [0x43, 0xa6, 0x7c, 0x18],
+        [0x95, 0xeb, 0xaf, 0x34],
+        [0x21, 0x73, 0x7f, 0xf2],
+        [0x61, 0x47, 0xba, 0xec],
+        [0xf1, 0xcf, 0x29, 0x47],
+        [0x2b, 0x3a, 0x58, 0x71]   // AccessLevel 7
     ];
 
     /// <summary>
