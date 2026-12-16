@@ -11,9 +11,21 @@ namespace BitFab.KW1281Test.Cluster;
 
 internal class AudiC5Cluster : ICluster
 {
+    public static bool IsAudiC5(ControllerInfo ecuInfo)
+    {
+        return
+            ecuInfo.Text.Contains("4B0920") ||
+            ecuInfo.Text.Contains("4Z7920") ||
+            ecuInfo.Text.Contains("8D0920") ||
+            ecuInfo.Text.Contains("8Z0920");
+    }
+
     public void UnlockForEepromReadWrite()
     {
-        Log.WriteLine("Sending custom \"Unlock Additional Commands\" block");
+        // It's questionable whether "0x1B, 0x80, 0x01, 0x02, 0x03, 0x04" is supported on any Audi
+        // cluster.
+
+        Log.WriteLine("Sending custom \"Unlock Additional Commands\" block.");
         _kw1281Dialog.SendBlock([0x1B, 0x80, 0x01, 0x02, 0x03, 0x04]);
         var unlockBlock = _kw1281Dialog.ReceiveBlock();
         if (unlockBlock is not AckBlock)
@@ -32,7 +44,7 @@ internal class AudiC5Cluster : ICluster
         var succeeded = false;
         foreach (var password in passwords)
         {
-            Log.WriteLine("Sending custom login block");
+            Log.WriteLine($"Sending custom login block with '{password}'.");
             var blockBytes = new List<byte>([0x1B, 0x80]); // Custom 0x80
             blockBytes.AddRange(Encoding.ASCII.GetBytes(password));
             _kw1281Dialog.SendBlock(blockBytes);
@@ -42,13 +54,15 @@ internal class AudiC5Cluster : ICluster
             {
                 continue;
             }
-            else if (block is not AckBlock)
+            else if (block is AckBlock)
             {
-                throw new InvalidOperationException(
-                    $"Expected ACK block but received: {block}");
+                Log.WriteLine("Login succeeded.");
+                succeeded = true;
+                break;
             }
 
-            succeeded = true;
+            throw new InvalidOperationException(
+                $"Expected ACK block but received: {block}");
         }
 
         if (!succeeded)
@@ -56,12 +70,29 @@ internal class AudiC5Cluster : ICluster
             throw new InvalidOperationException("Unable to login to cluster");
         }
 
+        _kw1281Dialog.EndCommunication();
+
+        Log.WriteLine("Switching to special Audi protocol.");
+
         var @interface = _kw1281Dialog.KwpCommon.Interface;
         @interface.SetBaudRate(19200);
         @interface.SetParity(Parity.Even);
         @interface.ClearReceiveBuffer();
 
-        Thread.Sleep(TimeSpan.FromSeconds(2));
+        Thread.Sleep(TimeSpan.FromSeconds(1));
+
+        Login();
+    }
+
+    public void DumpMem(string dumpFileName, uint startAddress, uint length)
+    {
+        Utils.WriteDump(
+            (addr, len) => ReadMemory(addr, len),
+            startAddress, length,
+            maxReadLength: 16,
+            dumpFileName);
+
+        _kw1281Dialog.SetDisconnected();
     }
 
     public string DumpEeprom(uint? address, uint? length, string? dumpFileName)
@@ -69,8 +100,6 @@ internal class AudiC5Cluster : ICluster
         address ??= 0;
         length ??= 0x800;
         dumpFileName ??= $"AudiC5_0x{address:X4}_eeprom.bin";
-
-        Login();
 
         Log.WriteLine($"Dumping EEPROM to {dumpFileName}");
         Utils.WriteDump(
@@ -96,16 +125,24 @@ internal class AudiC5Cluster : ICluster
 
         var data = File.ReadAllBytes(filename);
 
-        Login();
+        if (address + data.Length > 2048)
+        {
+            Log.WriteLine("Failed: Start address + file length must be <= 2048");
+            return;
+        }
 
         Log.WriteLine($"Writing EEPROM from {filename}");
         WriteEeprom((ushort)address.Value, data, maxWriteLength: 0x08);
 
-        _kw1281Dialog.SetDisconnected();
+        Reset();
 
-        Log.WriteLine();
-        Log.WriteLine("Power-cycle the cluster (ignition off/on) for the new EEPROM data " +
-            "(mileage/IMMO ID/VIN) to take effect.");
+        _kw1281Dialog.SetDisconnected();
+    }
+
+    public void Reset()
+    {
+        Log.WriteLine("Sending 'Reset' block.");
+        WriteBlock([Constants.S, 0x82]);
     }
 
     private const int MaxAccessLevel = 7;
@@ -124,6 +161,7 @@ internal class AudiC5Cluster : ICluster
 
     private void SendHello()
     {
+        Log.WriteLine("Sending 'Hello' block.");
         WriteBlock([Constants.Hello]);
 
         var blockBytes = ReadBlock();
@@ -146,9 +184,9 @@ internal class AudiC5Cluster : ICluster
 
         foreach (var password in passwords)
         {
-            Log.WriteLine("Sending login request");
+            Log.WriteLine($"Sending login request with '{password}'.");
 
-            var blockBytes = new List<byte> { Constants.Login, 0x9D };
+            var blockBytes = new List<byte> { Constants.S, 0x9D };
             blockBytes.AddRange(Encoding.ASCII.GetBytes(password));
             WriteBlock(blockBytes);
 
@@ -169,12 +207,12 @@ internal class AudiC5Cluster : ICluster
 
     private int? GetAccessLevel()
     {
-        Log.WriteLine("Sending \"Get Access Level\" request");
-        WriteBlock([Constants.Login, 0x96, 0x04]);
+        Log.WriteLine("Sending \"Get Access Level\" request.");
+        WriteBlock([Constants.S, 0x96, 0x04]);
         var blockBytes = ReadBlock();
         Log.WriteLine($"Received block:{Utils.Dump(blockBytes)}");
 
-        if (BlockTitle(blockBytes) == Constants.Login && blockBytes.Count > 3)
+        if (BlockTitle(blockBytes) == Constants.S && blockBytes.Count > 3)
         {
             int accessLevel = blockBytes[3];
             Log.WriteLine($"Access level is {accessLevel}.");
@@ -187,12 +225,12 @@ internal class AudiC5Cluster : ICluster
 
     private void UnlockViaSeedKey()
     {
-        Log.WriteLine("Sending \"Seed Request\" request");
-        WriteBlock([Constants.Login, 0x96, 0x01]);
+        Log.WriteLine("Sending \"Seed Request\" request.");
+        WriteBlock([Constants.S, 0x96, 0x01]);
         var blockBytes = ReadBlock();
         Log.WriteLine($"Received block:{Utils.Dump(blockBytes)}");
 
-        if (BlockTitle(blockBytes) != Constants.Login || blockBytes.Count != 14)
+        if (BlockTitle(blockBytes) != Constants.S || blockBytes.Count != 14)
         {
             Log.WriteLine("Warning: Unexpected response to seed request. EEPROM access will likely fail.");
             return;
@@ -201,8 +239,8 @@ internal class AudiC5Cluster : ICluster
         var seed = blockBytes.Skip(3).Take(10).ToArray();
         var key = VdoKeyFinder.FindKey(seed, MaxAccessLevel);
 
-        Log.WriteLine("Sending \"Key Response\" request");
-        var keyBlockBytes = new List<byte> { Constants.Login, 0x96, 0x02 };
+        Log.WriteLine("Sending \"Key Response\" request.");
+        var keyBlockBytes = new List<byte> { Constants.S, 0x96, 0x02 };
         keyBlockBytes.AddRange(key);
         WriteBlock(keyBlockBytes);
 
@@ -295,6 +333,31 @@ internal class AudiC5Cluster : ICluster
         return [.. blockBytes.Skip(3).Take(actualLength - 4)];
     }
 
+    public List<byte> ReadMemory(uint address, byte count)
+    {
+        List<byte> blockBytes =
+        [
+            Constants.ReadMemory,
+            count,
+            (byte)((address >> 16) & 0xFF),
+            (byte)((address >> 8) & 0xFF),
+            (byte)(address & 0xFF),
+        ];
+
+        WriteBlock(blockBytes);
+
+        blockBytes = ReadBlock();
+        if (blockBytes.Count == count + 4 && BlockTitle(blockBytes) == Constants.ReadMemory)
+        {
+            return [.. blockBytes.Skip(3).Take(count)];
+        }
+        else
+        {
+            Log.WriteLine($"Received unexpected response '{Utils.Dump(blockBytes)}'. Replacing {count} bytes with 0x00.");
+            return [.. Enumerable.Repeat<byte>(0x00, count)];
+        }
+    }
+
     private static byte BlockTitle(IReadOnlyList<byte> blockBytes)
     {
         return blockBytes[2];
@@ -314,7 +377,7 @@ internal class AudiC5Cluster : ICluster
 
         _kw1281Dialog.KwpCommon.WriteByte(checksum);
         sentBytes.Add(checksum);
-        Log.WriteLine($"Sending block:{Utils.Dump(sentBytes)}");
+        Log.WriteLine($"Sending block:{Utils.Dump(sentBytes)}.");
         return;
 
         void WriteBlockByte(byte b)
@@ -371,10 +434,14 @@ internal class AudiC5Cluster : ICluster
     {
         public const byte Ack = 0x06;
         public const byte Nak = 0x15;
-        public const byte Hello = 0x49;
-        public const byte Login = 0x53;
-        public const byte ReadEeprom = 0x72;
-        public const byte WriteEeprom = 0x77;
+        public const byte X = 0x17;             // Special subcommands
+        public const byte G = 0x47;             // 'G' - Special subcommands
+        public const byte Hello = 0x49;         // 'I'
+        public const byte ReadMemory = 0x52;    // 'R'
+        public const byte S = 0x53;             // 'S' - Special subcommands
+        public const byte WriteMemory = 0x57;   // 'W'
+        public const byte ReadEeprom = 0x72;    // 'r'
+        public const byte WriteEeprom = 0x77;   // 'w'
         public const byte StartOfBlock = 0xD1;
     }
 

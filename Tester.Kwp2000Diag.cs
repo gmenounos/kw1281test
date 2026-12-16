@@ -443,7 +443,7 @@ internal partial class Tester
     {
         if (!session.IsKwp2000)
         {
-            Reset();
+            Reset(session.Kw1281!);
             return;
         }
 

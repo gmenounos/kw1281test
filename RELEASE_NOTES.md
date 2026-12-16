@@ -1,42 +1,32 @@
-# Release notes since v1.0.12
+# Release notes since v1.0.13
 
-This release includes all committed changes after `v1.0.12`.
+No commits have been added after `v1.0.13`. These notes also include the current uncommitted changes, which prepare version `1.0.14`.
 
 ## Highlights
 
-- Added Marelli M73 support for two more Audi cluster variants.
-- Added support for an immobilizer-equipped Audi A4 B5 VDO cluster.
-- Corrected the VDO Level 7 secret used with `06 00` seeds.
-- Improved VDO ROM diagnostic output and added ROM-family unlock reference data.
-- Hardened EDC15 checksum verification and correction for overlapping check constraints.
+- Expanded support for Audi C5-family clusters across EEPROM access, memory dumps, and reset commands.
+- Added Audi C5 memory dumping through the special Audi diagnostic protocol.
+- Added EEPROM write range protection and automatic cluster reset after a write.
+- Improved Audi C5 authentication and protocol diagnostics.
+- Bumped the application version to `1.0.14`.
 
-## Cluster support
+## Audi C5 cluster support
 
-### Marelli M73
+- Centralized recognition of Audi C5-family instrument clusters with `4B0920`, `4Z7920`, `8D0920`, or `8Z0920` part-number prefixes.
+- EEPROM dumps now automatically select the Audi C5 implementation for recognized clusters.
+- Cluster reset now authenticates to the Audi C5 special protocol and sends the C5 reset command instead of using the VDO reset path.
+- The Audi C5 EEPROM-write command now establishes and closes its own diagnostic session before returning.
 
-- Added `8D0920900M  KOMBI+WEGFAHRS. M73 D55`, used in the 2001 Audi A4 B5.
-- Added `8N2920930E  KOMBI+WEGFAHRS. M73 D02`, used in the Audi TT. This variant uses the D02-specific `0xFF` unlock frame.
+## Audi C5 memory and EEPROM operations
 
-### Audi A4 B5 VDO
+- Added `DumpMem` support for Audi C5 clusters using 24-bit addresses and 16-byte read chunks.
+- Added protocol-level memory reads with validation of the response type and length. Unexpected replies are logged and represented by zero-filled bytes so the requested dump remains complete.
+- Audi C5 authentication now permits the expected preliminary unlock NAK and proceeds with the supported password login flow.
+- EEPROM file writes are rejected when the starting address plus file size would exceed the 2048-byte EEPROM.
+- Audi C5 clusters are reset automatically after EEPROM data is written, removing the need to power-cycle them manually for the new data to take effect.
 
-- Added support for `8D0919861H D15` clusters, which are Audi A4 B5 clusters with an immobilizer (#238).
-- Immobilizer-equipped `B5-K` clusters are now distinguished from the dedicated no-immobilizer path and handled by the regular VDO cluster implementation.
-- Added the `$00 $00 C $01` software-version mapping to the cluster unlock code used by the D15 variant.
+## Diagnostics and maintenance
 
-## VDO diagnostics and authentication
-
-- ROM build dates returned by custom command `$84 $02` are decoded from `DD MM YY HH MM SS` binary values and displayed as an ISO-style timestamp. Missing or invalid payloads continue to use the existing binary dump format.
-- The access-level 7 secret for `06 00` seeds was corrected (#239).
-- Added an internal dictionary of observed VDO ROM-family strings and their associated unlock codes. This reference data is not yet connected to the automatic unlock workflow.
-
-## EDC15 checksum safety
-
-- Standalone high-half checks are no longer discarded merely because another check targets the same correction word. Only exact duplicate checks are skipped; differing constraints remain visible to verification.
-- Checksum correction refuses conflicting constraints unless they can be solved as a supported shared-tail pair, leaving the image unchanged.
-- `WordsCorrected` now includes the spare dword written while solving a supported shared-tail pair, so the reported count matches all changed correction words.
-- Added synthetic-image regression coverage for conflicting checks and shared-tail correction.
-
-## Maintenance
-
-- Updated the README contributor acknowledgements.
-- Added the Windows publish helper script to `.gitignore`.
+- Added clearer logging for custom password attempts, login success, protocol transitions, access-level requests, reset requests, and transmitted blocks.
+- Unified Audi C5 detection across SKC retrieval, EEPROM operations, memory dumps, and reset handling.
+- Updated assembly, file, and package versions from `1.0.13` to `1.0.14`.

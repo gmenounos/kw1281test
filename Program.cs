@@ -591,6 +591,11 @@ class Program
                 tester.EndCommunication();
                 return;
 
+            case "writeeepromaudic5":
+                tester.WriteEepromAudiC5(address!.Value, _filename!);
+                tester.EndCommunication();
+                return;
+
             default:
                 break;
         }
@@ -684,7 +689,7 @@ class Program
                 return;
 
             case "dumpmem":
-                tester.DumpMem(address!.Value, length!.Value, _filename);
+                tester.DumpMem(address!.Value, length!.Value, _filename, ecuInfo!);
                 break;
 
             case "dumpram":
@@ -791,10 +796,6 @@ class Program
 
             case "writeeeprom":
                 tester.WriteEeprom(address!.Value, value, ecuInfo!);
-                break;
-
-            case "writeepromaudic5":
-                tester.WriteEepromAudiC5(address!.Value, _filename!);
                 break;
 
             case "writeram":
@@ -1185,6 +1186,9 @@ COMMAND =
     WriteEdc15Eeprom ADDRESS1 VALUE1 [ADDRESS2 VALUE2 ... ADDRESSn VALUEn]
         ADDRESS = EEPROM address in decimal (0-511) or hex (0x00-0x1FF)
         VALUE = Value to be stored in decimal (0-255) or hex (0x00-0xFF)
+    WriteEeprom ADDRESS VALUE
+        ADDRESS = Address in decimal (e.g. 4361) or hex (e.g. 0x1109)
+        VALUE = Value in decimal (e.g. 138) or hex (e.g. 0x8A)
     WriteEeprom ADDRESS VALUE
         ADDRESS = Address in decimal (e.g. 4361) or hex (e.g. 0x1109)
         VALUE = Value in decimal (e.g. 138) or hex (e.g. 0x8A)

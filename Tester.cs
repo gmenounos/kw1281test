@@ -847,7 +847,7 @@ internal partial class Tester
                 break;
 
             case (int)ControllerAddress.Airbag:
-                DumpAirbagEeprom(address, (int?)length, ecuInfo, filename);
+                AirbagDumpEeprom(address, (int?)length, ecuInfo, filename);
                 break;
 
             default:
@@ -881,7 +881,7 @@ internal partial class Tester
         _ = cluster.DumpEeprom(address, length, filename);
     }
 
-    public void DumpMem(uint address, uint length, string? filename)
+    public void DumpMem(uint address, uint length, string? filename, ControllerInfo ecuInfo)
     {
         if (_controllerAddress != (int)ControllerAddress.Cluster)
         {
@@ -889,7 +889,7 @@ internal partial class Tester
             return;
         }
 
-        ClusterDumpMem(address, length, filename);
+        ClusterDumpMem(address, length, filename, ecuInfo);
     }
 
     public void DumpRam(uint startAddr, uint length, string? filename)
@@ -1051,10 +1051,7 @@ internal partial class Tester
                     Log.WriteLine($"Unable to determine SKC for cluster: {ecuInfo.Text}");
                 }
             }
-            else if (ecuInfo.Text.Contains("4B0920") ||
-                     ecuInfo.Text.Contains("4Z7920") ||
-                     ecuInfo.Text.Contains("8D0920") ||
-                     ecuInfo.Text.Contains("8Z0920"))
+            else if (AudiC5Cluster.IsAudiC5(ecuInfo))
             {
                 var family = ecuInfo.Text[..2] switch
                 {
@@ -1265,10 +1262,7 @@ internal partial class Tester
 
         var ecuInfo = Kwp1281Wakeup();
 
-        if (!(ecuInfo.Text.Contains("4B0920") ||
-              ecuInfo.Text.Contains("4Z7920") ||
-              ecuInfo.Text.Contains("8D0920") ||
-              ecuInfo.Text.Contains("8Z0920")))
+        if (!AudiC5Cluster.IsAudiC5(ecuInfo))
         {
             Log.WriteLine(
                 "Not a recognized Audi C5-family cluster (expected a 4B0920/4Z7920/8D0920/" +
@@ -1382,7 +1376,7 @@ internal partial class Tester
         return module;
     }
 
-    private void DumpAirbagEeprom(
+    private void AirbagDumpEeprom(
         uint? startAddress, int? length, ControllerInfo ecuInfo, string? filename)
     {
         if (length == 0)
@@ -1575,12 +1569,22 @@ internal partial class Tester
         }
     }
 
-    public void Reset()
+    public void Reset(ControllerInfo ecuInfo)
     {
         if (_controllerAddress == (int)ControllerAddress.Cluster)
         {
-            var cluster = new VdoCluster(_kwp1281);
-            cluster.CustomReset();
+            if (AudiC5Cluster.IsAudiC5(ecuInfo))
+            {
+                var cluster = new AudiC5Cluster(_kwp1281);
+                cluster.UnlockForEepromReadWrite();
+                cluster.Reset();
+            }
+            else
+            {
+                // Todo: Make sure this is a VDO cluster
+                var cluster = new VdoCluster(_kwp1281);
+                cluster.CustomReset();
+            }
         }
         else
         {
@@ -1683,6 +1687,10 @@ internal partial class Tester
             }
 
             cluster = new AudiA4B5VdoClusterWithoutImmo(_kwp1281);
+        }
+        else if (AudiC5Cluster.IsAudiC5(ecuInfo))
+        {
+            cluster = new AudiC5Cluster(_kwp1281);
         }
         else if (ident.Contains("BOO") || ident.Contains("MM0"))
         {
@@ -1810,35 +1818,51 @@ internal partial class Tester
             address, bytes, maxWriteLength: 16);
     }
 
-    private void ClusterDumpMem(uint startAddress, uint length, string? filename)
+    private void ClusterDumpMem(
+        uint startAddress, uint length, string? filename, ControllerInfo ecuInfo)
     {
-        // TODO: Verify cluster is VDO
-
-        var vdoCluster = new VdoCluster(_kwp1281);
-
-        // Send the $9D unlock even when no seed/key is implemented; the custom $86 read is
-        // not gated by $3C, but this keeps the session state consistent with WriteRAM.
-        var (isUnlocked, _) = vdoCluster.Unlock();
-        if (!isUnlocked)
+        if (AudiC5Cluster.IsAudiC5(ecuInfo))
         {
-            Log.WriteLine("Unknown cluster software version. Memory access will likely fail.");
-        }
+            var cluster = new AudiC5Cluster(_kwp1281);
+            cluster.UnlockForEepromReadWrite();
 
-        if (vdoCluster.RequiresSeedKey())
-        {
-            vdoCluster.SeedKeyAuthenticate();
+            var dumpFileName = filename ?? $"cluster_mem_0x{startAddress:X6}.bin";
+            Log.WriteLine($"Saving memory dump to {dumpFileName}");
+
+            cluster.DumpMem(dumpFileName, startAddress, length);
+
+            Log.WriteLine($"Saved memory dump to {dumpFileName}");
         }
         else
         {
-            Log.WriteLine("Cluster does not require Seed/Key for memory access.");
+            // TODO: Verify cluster is VDO
+
+            var vdoCluster = new VdoCluster(_kwp1281);
+
+            // Send the $9D unlock even when no seed/key is implemented; the custom $86 read is
+            // not gated by $3C, but this keeps the session state consistent with WriteRAM.
+            var (isUnlocked, _) = vdoCluster.Unlock();
+            if (!isUnlocked)
+            {
+                Log.WriteLine("Unknown cluster software version. Memory access will likely fail.");
+            }
+
+            if (vdoCluster.RequiresSeedKey())
+            {
+                vdoCluster.SeedKeyAuthenticate();
+            }
+            else
+            {
+                Log.WriteLine("Cluster does not require Seed/Key for memory access.");
+            }
+
+            var dumpFileName = filename ?? $"cluster_mem_0x{startAddress:X6}.bin";
+            Log.WriteLine($"Saving memory dump to {dumpFileName}");
+
+            vdoCluster.DumpMem(dumpFileName, startAddress, length);
+
+            Log.WriteLine($"Saved memory dump to {dumpFileName}");
         }
-
-        var dumpFileName = filename ?? $"cluster_mem_0x{startAddress:X6}.bin";
-        Log.WriteLine($"Saving memory dump to {dumpFileName}");
-
-        vdoCluster.DumpMem(dumpFileName, startAddress, length);
-
-        Log.WriteLine($"Saved memory dump to {dumpFileName}");
     }
 
     private static (byte, byte) DecodeClusterId(byte b1, byte b2, byte b3, byte b4)
