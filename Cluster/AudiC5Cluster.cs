@@ -145,7 +145,7 @@ internal class AudiC5Cluster : ICluster
         WriteBlock([Constants.S, 0x82]);
     }
 
-    private const int MaxAccessLevel = 7;
+    private const int MaxAccessLevel = 8;
 
     private void Login()
     {
@@ -253,13 +253,6 @@ internal class AudiC5Cluster : ICluster
 
         // An ACK above only confirms the block was well-formed, not that the key was actually
         // correct, so re-query to see whether access level genuinely changed.
-        //
-        // Note: this key-computation algorithm has been verified correct against multiple real
-        // (seed, key) pairs captured from a genuine unlocking tool talking to a cluster stuck
-        // below max access level, but a kw1281test-submitted key has not yet been observed to
-        // actually raise access level on real hardware - only the genuine tool's own
-        // submissions have. If reads still fail after this despite a correct key, the cluster
-        // is likely gated by some additional precondition outside this exchange.
         GetAccessLevel();
     }
 
