@@ -101,15 +101,16 @@ internal class AudiA4B5VdoClusterWithoutImmo : ICluster
     }
 
     public string DumpEeprom(
-        uint? address, uint? length, string? dumpFileName)
+        uint? address, uint? length, string? dumpFileName, byte? maxReadLength)
     {
         address ??= 0;
         length ??= 0x80;
         dumpFileName ??= $"VDO_AudiA4B5_0x{address:X4}_eeprom.bin";
+        maxReadLength ??= 8;
 
         Utils.WriteDump(
             (addr, len) => _kw1281Dialog.ReadEeprom((ushort)addr, len),
-            (ushort)address, (ushort)length, maxReadLength: 8, dumpFileName);
+            (ushort)address, (ushort)length, maxReadLength.Value, dumpFileName);
         ClusterFinalizer();
         ClusterRest();
 

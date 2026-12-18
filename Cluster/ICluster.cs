@@ -4,6 +4,8 @@
     {
         void UnlockForEepromReadWrite();
 
-        string DumpEeprom(uint? address, uint? length, string? dumpFileName);
+        string DumpEeprom(
+            uint? address, uint? length, string? dumpFileName,
+            byte? maxReadLength = null);
     }
 }

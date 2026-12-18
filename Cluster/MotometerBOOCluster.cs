@@ -167,16 +167,17 @@ internal class MotometerBOOCluster : ICluster
     };
 
     public string DumpEeprom(
-        uint? address, uint? length, string? dumpFileName)
+        uint? address, uint? length, string? dumpFileName, byte? maxReadLength)
     {
         address ??= 0;
         length ??= 0x100;
+        maxReadLength ??= 16;
 
         dumpFileName ??= $"BOOMM0_0x{address:X4}_eeprom.bin";
 
         Utils.WriteDump(
             (addr, len) => _kwp1281.ReadEeprom((ushort)addr, len),
-            (uint)address, (uint)length, maxReadLength: 16, dumpFileName);
+            (uint)address, (uint)length, maxReadLength.Value, dumpFileName);
 
         return dumpFileName;
     }

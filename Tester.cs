@@ -1062,7 +1062,7 @@ internal partial class Tester
 
                 Log.WriteLine($"Cluster is Audi {family}");
 
-                var cluster = new AudiC5Cluster(_kwp1281);
+                ICluster cluster = new AudiC5Cluster(_kwp1281);
 
                 cluster.UnlockForEepromReadWrite();
                 var dumpFileName = cluster.DumpEeprom(0, 0x800, $"Audi{family}.bin");
@@ -1695,6 +1695,18 @@ internal partial class Tester
         else if (ident.Contains("BOO") || ident.Contains("MM0"))
         {
             cluster = new MotometerBOOCluster(_kwp1281!);
+        }
+        else if (ident.Contains("4D0919035P"))
+        {
+            var vdoCluster = new VdoCluster(_kwp1281);
+            vdoCluster.UnlockForEepromReadWrite();
+
+            Log.WriteLine($"Saving EEPROM dump");
+            dumpFileName = vdoCluster.DumpEeprom(
+                startAddress, length, dumpFileName, maxReadLength: 8);
+            Log.WriteLine($"Saved EEPROM dump to {dumpFileName}");
+
+            return dumpFileName;
         }
         else
         {

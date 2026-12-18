@@ -95,16 +95,18 @@ internal class AudiC5Cluster : ICluster
         _kw1281Dialog.SetDisconnected();
     }
 
-    public string DumpEeprom(uint? address, uint? length, string? dumpFileName)
+    public string DumpEeprom(
+        uint? address, uint? length, string? dumpFileName, byte? maxReadLength)
     {
         address ??= 0;
         length ??= 0x800;
         dumpFileName ??= $"AudiC5_0x{address:X4}_eeprom.bin";
+        maxReadLength ??= 8;
 
         Log.WriteLine($"Dumping EEPROM to {dumpFileName}");
         Utils.WriteDump(
             (addr, len) => ReadEepromByAddress(addr, len),
-            (uint)address, (uint)length, maxReadLength: 0x08, dumpFileName);
+            (uint)address, (uint)length, maxReadLength.Value, dumpFileName);
 
         _kw1281Dialog.SetDisconnected();
 

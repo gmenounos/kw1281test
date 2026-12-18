@@ -157,15 +157,16 @@ internal class VdoCluster : ICluster
     }
 
     public string DumpEeprom(
-        uint? address, uint? length, string? dumpFileName)
+        uint? address, uint? length, string? dumpFileName, byte? maxReadLength)
     {
         address ??= 0;
         length ??= 0x800;
         dumpFileName ??= $"VDO_0x{address:X4}_eeprom.bin";
+        maxReadLength ??= 16;
 
         Utils.WriteDump(
             (addr, len) => _kwp1281.ReadEeprom((ushort)addr, len),
-            (ushort)address, (ushort)length, maxReadLength: 16, dumpFileName);
+            (ushort)address, (ushort)length, maxReadLength.Value, dumpFileName);
 
         return dumpFileName;
     }

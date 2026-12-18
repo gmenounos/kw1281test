@@ -59,7 +59,7 @@ internal interface IKW2000Dialog
     /// </summary>
     bool QuietFrames { get; set; }
 
-    void DumpMem(uint address, uint length, string dumpFileName);
+    void DumpMem(uint address, uint length, string dumpFileName, byte? maxReadLength);
 
     void StartDiagnosticSession(byte v1, byte v2);
 
@@ -163,14 +163,17 @@ internal class KW2000Dialog : IKW2000Dialog
 
     public bool QuietFrames { get; set; }
 
-    public void DumpMem(uint address, uint length, string dumpFileName)
+    public void DumpMem(
+        uint address, uint length, string dumpFileName, byte? maxReadLength)
     {
+        maxReadLength ??= 32;
+
         StartDiagnosticSession(0x84, 0x14);
 
         Thread.Sleep(350);
 
         Log.WriteLine($"Saving memory dump to {dumpFileName}");
-        DumpMemory(address, length, maxReadLength: 32, dumpFileName);
+        DumpMemory(address, length, maxReadLength.Value, dumpFileName);
         Log.WriteLine($"Saved memory dump to {dumpFileName}");
 
         EcuReset(0x01);

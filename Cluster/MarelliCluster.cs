@@ -24,7 +24,8 @@ partial class MarelliCluster : ICluster
         // Nothing to do
     }
 
-    public string DumpEeprom(uint? address, uint? length, string? dumpFileName)
+    public string DumpEeprom(
+        uint? address, uint? length, string? dumpFileName, byte? _)
     {
         address ??= GetDefaultAddress();
         if (length is null)

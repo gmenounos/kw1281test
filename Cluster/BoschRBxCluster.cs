@@ -14,13 +14,13 @@ class BoschRBxCluster : ICluster
     }
 
     public string DumpEeprom(
-        uint? address, uint? length, string? dumpFileName)
+        uint? address, uint? length, string? dumpFileName, byte? maxReadLength)
     {
         address ??= 0x10400;
         length ??= 0x400;
         dumpFileName ??= $"RBx_0x{address:X6}_mem.bin";
 
-        _kwp2000.DumpMem((uint)address, (uint)length, dumpFileName);
+        _kwp2000.DumpMem((uint)address, (uint)length, dumpFileName, maxReadLength);
 
         return dumpFileName;
     }
