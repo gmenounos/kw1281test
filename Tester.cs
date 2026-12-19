@@ -1674,6 +1674,7 @@ internal partial class Tester
         uint? startAddress, uint? length, ControllerInfo ecuInfo, string? dumpFileName)
     {
         var ident = Utils.FirstIdentLine(ecuInfo);
+        byte? maxReadLength = default;
 
         ICluster cluster;
 
@@ -1696,17 +1697,10 @@ internal partial class Tester
         {
             cluster = new MotometerBOOCluster(_kwp1281!);
         }
-        else if (ident.Contains("4D0919035P"))
+        else if (ident.Contains("4D0919")) // e.g. 4D0919035P
         {
-            var vdoCluster = new VdoCluster(_kwp1281);
-            vdoCluster.UnlockForEepromReadWrite();
-
-            Log.WriteLine($"Saving EEPROM dump");
-            dumpFileName = vdoCluster.DumpEeprom(
-                startAddress, length, dumpFileName, maxReadLength: 8);
-            Log.WriteLine($"Saved EEPROM dump to {dumpFileName}");
-
-            return dumpFileName;
+            cluster = new VdoCluster(_kwp1281);
+            maxReadLength = 8; // Doesn't support 16-byte reads
         }
         else
         {
@@ -1716,7 +1710,10 @@ internal partial class Tester
         cluster.UnlockForEepromReadWrite();
 
         Log.WriteLine($"Saving EEPROM dump");
-        dumpFileName = cluster.DumpEeprom(startAddress, length, dumpFileName);
+
+        dumpFileName = cluster.DumpEeprom(
+            startAddress, length, dumpFileName, maxReadLength);
+
         Log.WriteLine($"Saved EEPROM dump to {dumpFileName}");
 
         return dumpFileName;

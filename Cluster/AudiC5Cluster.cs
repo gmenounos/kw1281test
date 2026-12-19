@@ -89,7 +89,7 @@ internal class AudiC5Cluster : ICluster
         Utils.WriteDump(
             (addr, len) => ReadMemory(addr, len),
             startAddress, length,
-            maxReadLength: 16,
+            maxReadLength: 21,
             dumpFileName);
 
         _kw1281Dialog.SetDisconnected();
@@ -101,7 +101,7 @@ internal class AudiC5Cluster : ICluster
         address ??= 0;
         length ??= 0x800;
         dumpFileName ??= $"AudiC5_0x{address:X4}_eeprom.bin";
-        maxReadLength ??= 8;
+        maxReadLength ??= 20;
 
         Log.WriteLine($"Dumping EEPROM to {dumpFileName}");
         Utils.WriteDump(
@@ -328,20 +328,32 @@ internal class AudiC5Cluster : ICluster
         return [.. blockBytes.Skip(3).Take(actualLength - 4)];
     }
 
-    public List<byte> ReadMemory(uint address, byte count)
+    private List<byte> ReadMemory(uint address, byte count)
     {
+        // We use the high bit of the segment to indicate that the secondary processor's memory
+        // should be read instead of the primary.
+
+        byte segment = (byte)((address >> 16) & 0xFF);
+        byte startOfBlock = Constants.StartOfBlock; // Use primary processor
+
+        if (segment > 0x7F)
+        {
+            segment &= 0x7F;
+            startOfBlock = Constants.AlternateStartOfBlock; // Use secondary processor
+        }
+
         List<byte> blockBytes =
         [
             Constants.ReadMemory,
             count,
-            (byte)((address >> 16) & 0xFF),
+            segment,
             (byte)((address >> 8) & 0xFF),
             (byte)(address & 0xFF),
         ];
 
-        WriteBlock(blockBytes);
+        WriteBlock(blockBytes, startOfBlock);
 
-        blockBytes = ReadBlock();
+        blockBytes = ReadBlock(startOfBlock);
         if (blockBytes.Count == count + 4 && BlockTitle(blockBytes) == Constants.ReadMemory)
         {
             return [.. blockBytes.Skip(3).Take(count)];
@@ -358,12 +370,14 @@ internal class AudiC5Cluster : ICluster
         return blockBytes[2];
     }
 
-    private void WriteBlock(IReadOnlyCollection<byte> bodyBytes)
+    private void WriteBlock(
+        IReadOnlyCollection<byte> bodyBytes,
+        byte startOfBlock = Constants.StartOfBlock)
     {
         byte checksum = 0x00;
         var sentBytes = new List<byte>(bodyBytes.Count + 3);
 
-        WriteBlockByte(Constants.StartOfBlock);
+        WriteBlockByte(startOfBlock);
         WriteBlockByte((byte)(bodyBytes.Count + 3)); // Block length
         foreach (var bodyByte in bodyBytes)
         {
@@ -383,7 +397,8 @@ internal class AudiC5Cluster : ICluster
         }
     }
 
-    private List<byte> ReadBlock()
+    private List<byte> ReadBlock(
+        byte startOfBlock = Constants.StartOfBlock)
     {
         var blockBytes = new List<byte>();
         byte checksum = 0x00;
@@ -397,19 +412,21 @@ internal class AudiC5Cluster : ICluster
                 ReadByte();
             }
 
-            if (header != Constants.StartOfBlock)
+            if (header != startOfBlock)
             {
-                throw new InvalidOperationException($"Expected 0xD1 header byte but got 0x{header:X2}");
+                throw new InvalidOperationException(
+                    $"Expected 0x{startOfBlock:X2} header byte but got 0x{header:X2}");
             }
 
             if (checksum != 0x00)
             {
-                throw new InvalidOperationException($"Expected 0x00 block checksum but got 0x{checksum:X2}");
+                throw new InvalidOperationException(
+                    $"Expected 0x00 block checksum but got 0x{checksum:X2}");
             }
         }
-        catch (Exception e)
+        catch (Exception ex)
         {
-            Log.WriteLine($"Error reading block: {e}");
+            Log.WriteLine($"Error reading block: {ex}");
             Log.WriteLine($"Partial block: {Utils.Dump(blockBytes)}");
             throw;
         }
@@ -438,6 +455,7 @@ internal class AudiC5Cluster : ICluster
         public const byte ReadEeprom = 0x72;    // 'r'
         public const byte WriteEeprom = 0x77;   // 'w'
         public const byte StartOfBlock = 0xD1;
+        public const byte AlternateStartOfBlock = 0xD2;
     }
 
     private readonly IKW1281Dialog _kw1281Dialog;
