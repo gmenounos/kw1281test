@@ -19,33 +19,43 @@ public static class VdoKeyFinder
                 $"Unexpected seed length: {seed.Length} (Expected 10)");
         }
 
-        byte[] secret;
+        byte[][] secrets;
         switch (seed[8])
         {
             case 0x01 when seed[9] == 0x00:
-                secret = Secrets0100[accessLevel];
+                secrets = Secrets0100;
                 break;
             case 0x03 when seed[9] == 0x00:
-                secret = Secrets0300[accessLevel];
+                secrets = Secrets0300;
                 break;
             case 0x06 when seed[9] == 0x00:
-                secret = Secrets0600[accessLevel];
+                secrets = Secrets0600;
                 break;
             case 0x09 when seed[9] == 0x00:
-                secret = Secrets0900[accessLevel];
+                secrets = Secrets0900;
                 break;
             case 0x0B when seed[9] == 0x00:
-                secret = Secrets0B00[accessLevel];
+                secrets = Secrets0B00;
                 break;
             case 0x0D when seed[9] == 0x00:
-                secret = Secrets0D00[accessLevel];
+                secrets = Secrets0D00;
                 break;
             default:
                 Log.WriteLine(
                     $"Unexpected seed suffix: ${seed[8]:X2} ${seed[9]:X2}");
-                secret = Secrets0100[accessLevel]; // Try something
+                secrets = Secrets0100; // Try something
                 break;
         }
+
+        // Only the 06 00 table has a level 8 entry, so e.g. an Audi C5 that unexpectedly
+        // returns another seed suffix must not end in an IndexOutOfRangeException.
+        if (accessLevel < 0 || accessLevel >= secrets.Length)
+        {
+            throw new InvalidOperationException(
+                $"No access level {accessLevel} secret for seed suffix ${seed[8]:X2} ${seed[9]:X2}");
+        }
+
+        var secret = secrets[accessLevel];
 
         Log.WriteLine($"Access level {accessLevel} secret: {Utils.DumpBytes(secret)}");
 

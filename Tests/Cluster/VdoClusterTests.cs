@@ -109,6 +109,24 @@ namespace BitFab.KW1281Test.Tests.Cluster
         }
 
         [TestMethod]
+        [DataRow((byte)0x09)]
+        [DataRow((byte)0x42)] // Unexpected suffix falls back to the 01 00 table
+        public void FindKey_Level8WithoutLevel8Secret_ThrowsInvalidOperation(byte suffix)
+        {
+            byte[] seed = [0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, suffix, 0x00];
+
+            Should.Throw<InvalidOperationException>(() => VdoKeyFinder.FindKey(seed, accessLevel: 8));
+        }
+
+        [TestMethod]
+        public void FindKey_AudiC5Seed0600_SupportsLevel8()
+        {
+            byte[] seed = [0x00, 0x01, 0x00, 0x02, 0x00, 0x03, 0x00, 0x04, 0x06, 0x00];
+
+            VdoKeyFinder.FindKey(seed, accessLevel: 8)[0].ShouldBe((byte)0x08);
+        }
+
+        [TestMethod]
         public void ClusterUnlockCodes_ContainsNoDuplicates()
         {
             var seenCodes = new HashSet<string>();
