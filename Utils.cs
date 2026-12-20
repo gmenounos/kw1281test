@@ -269,38 +269,55 @@ internal static class Utils
     {
         var succeeded = true;
 
-        using var fs = File.Create(fileName, maxReadLength, FileOptions.WriteThrough);
+        // Read into a side file so that a failed or interrupted dump never replaces an
+        // existing (possibly good) dump with zero-filled data.
+        var partFileName = fileName + ".part";
 
-        for (uint addr = startAddr; addr < (startAddr + length); addr += maxReadLength)
+        using (var fs = File.Create(partFileName, maxReadLength, FileOptions.WriteThrough))
         {
-            var readLength = (byte)Math.Min(startAddr + length - addr, maxReadLength);
-            var blockBytes = readBlock(addr, readLength) ?? [];
-            if (blockBytes.Count < readLength)
+            for (uint addr = startAddr; addr < (startAddr + length); addr += maxReadLength)
             {
-                Log.WriteLine(
-                    $"Failed to read block at address ${addr:X4} " +
-                    $"(got {blockBytes.Count}/{readLength} bytes). Replacing with 0.");
-                blockBytes.AddRange(Enumerable.Repeat((byte)0, readLength - blockBytes.Count));
-                succeeded = false;
-            }
-            else if (blockBytes.Count > readLength)
-            {
-                Log.WriteLine($"Warning: Address 0x{addr:X6}: Read {blockBytes.Count} bytes but expected {readLength}.");
-                blockBytes = blockBytes[..readLength];
-            }
+                var readLength = (byte)Math.Min(startAddr + length - addr, maxReadLength);
+                var blockBytes = readBlock(addr, readLength) ?? [];
+                if (blockBytes.Count < readLength)
+                {
+                    Log.WriteLine(
+                        $"Failed to read block at address ${addr:X4} " +
+                        $"(got {blockBytes.Count}/{readLength} bytes). Replacing with 0.");
+                    blockBytes.AddRange(Enumerable.Repeat((byte)0, readLength - blockBytes.Count));
+                    succeeded = false;
+                }
+                else if (blockBytes.Count > readLength)
+                {
+                    Log.WriteLine($"Warning: Address 0x{addr:X6}: Read {blockBytes.Count} bytes but expected {readLength}.");
+                    blockBytes = blockBytes[..readLength];
+                }
 
-            fs.Write([.. blockBytes], 0, blockBytes.Count);
-            fs.Flush();
+                fs.Write([.. blockBytes], 0, blockBytes.Count);
+                fs.Flush();
+            }
         }
 
-        if (!succeeded)
+        if (succeeded)
         {
-            Log.WriteLine();
-            Log.WriteLine("**********************************************************************");
-            Log.WriteLine("*** Warning: Some bytes could not be read and were replaced with 0 ***");
-            Log.WriteLine("**********************************************************************");
-            Log.WriteLine();
+            File.Move(partFileName, fileName, overwrite: true);
+            return;
         }
+
+        var incompleteFileName = fileName + ".incomplete";
+        File.Move(partFileName, incompleteFileName, overwrite: true);
+
+        Log.WriteLine();
+        Log.WriteLine("**********************************************************************");
+        Log.WriteLine("*** Warning: Some bytes could not be read and were replaced with 0 ***");
+        Log.WriteLine("**********************************************************************");
+        Log.WriteLine($"Incomplete dump saved to {incompleteFileName}; do not write it back.");
+        Log.WriteLine($"{fileName} was not changed.");
+        Log.WriteLine();
+
+        // Stop the command: callers such as GetSkc read fileName back and must not use an
+        // older dump that is still there.
+        throw new UnableToProceedException();
     }
 
     public static void LoadDump(

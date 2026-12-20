@@ -360,8 +360,10 @@ internal class AudiC5Cluster : ICluster
         }
         else
         {
-            Log.WriteLine($"Received unexpected response '{Utils.Dump(blockBytes)}'. Replacing {count} bytes with 0x00.");
-            return [.. Enumerable.Repeat<byte>(0x00, count)];
+            // Return nothing so that WriteDump records the failure instead of saving
+            // zeros as if they had been read.
+            Log.WriteLine($"Received unexpected response '{Utils.Dump(blockBytes)}'.");
+            return [];
         }
     }
 
