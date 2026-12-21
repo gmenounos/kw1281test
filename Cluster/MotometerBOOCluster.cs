@@ -112,7 +112,7 @@ internal class MotometerBOOCluster : ICluster
 
     private bool SendCustom(int first, int second)
     {
-        _kwp1281.SendBlock(new List<byte> { 0x1B, (byte)first, (byte)second });
+        _kwp1281.SendBlock([0x1B, (byte)first, (byte)second]);
         var block = _kwp1281.ReceiveBlocks().FirstOrDefault();
 
         if (block is NakBlock)
@@ -194,6 +194,16 @@ internal class MotometerBOOCluster : ICluster
         }
 
         return Utils.DumpAscii(blocks[0].Body);
+    }
+
+    public void Reset()
+    {
+        throw new NotImplementedException();
+    }
+
+    public void WriteEeprom(uint? address, byte[] bytes)
+    {
+        throw new NotImplementedException();
     }
 
     private readonly IKW1281Dialog _kwp1281;

@@ -252,7 +252,7 @@ internal class VdoCluster : ICluster
             "yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
     }
 
-    public void CustomReset()
+    public void Reset()
     {
         Log.WriteLine("Sending Custom Reset block");
         SendCustom([0x82]);
@@ -1089,6 +1089,15 @@ internal class VdoCluster : ICluster
                 (byte)((address >> 8) & 0xFF),
                 value
             ]);
+    }
+
+    public void WriteEeprom(uint? address, byte[] bytes)
+    {
+        address ??= 0;
+
+        Utils.LoadDump(
+            _kwp1281.WriteEeprom,
+            address.Value, bytes, maxWriteLength: 16);
     }
 
     private readonly IKW1281Dialog _kwp1281;

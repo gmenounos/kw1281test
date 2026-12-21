@@ -1053,19 +1053,10 @@ internal partial class Tester
             }
             else if (AudiC5Cluster.IsAudiC5(ecuInfo))
             {
-                var family = ecuInfo.Text[..2] switch
-                {
-                    "8D" => "A4",
-                    "8Z" => "A2",
-                    _ => "C5"
-                };
-
-                Log.WriteLine($"Cluster is Audi {family}");
-
                 ICluster cluster = new AudiC5Cluster(_kwp1281);
 
                 cluster.UnlockForEepromReadWrite();
-                var dumpFileName = cluster.DumpEeprom(0, 0x800, $"Audi{family}.bin");
+                var dumpFileName = cluster.DumpEeprom(0, 0x800, $"Audi.bin");
 
                 var buf = File.ReadAllBytes(dumpFileName);
 
@@ -1265,8 +1256,8 @@ internal partial class Tester
         if (!AudiC5Cluster.IsAudiC5(ecuInfo))
         {
             Log.WriteLine(
-                "Not a recognized Audi C5-family cluster (expected a 4B0920/4Z7920/8D0920/" +
-                "8Z0920 part-number prefix).");
+                "Not a supported Audi cluster (expected a 4B0/4Z7/8D0/8L0/8Z0" +
+                " part-number prefix).");
             return;
         }
 
@@ -1573,17 +1564,15 @@ internal partial class Tester
     {
         if (_controllerAddress == (int)ControllerAddress.Cluster)
         {
-            if (AudiC5Cluster.IsAudiC5(ecuInfo))
+            var cluster = GetCluster(ecuInfo);
+
+            try
             {
-                var cluster = new AudiC5Cluster(_kwp1281);
-                cluster.UnlockForEepromReadWrite();
                 cluster.Reset();
             }
-            else
+            catch(NotImplementedException)
             {
-                // Todo: Make sure this is a VDO cluster
-                var cluster = new VdoCluster(_kwp1281);
-                cluster.CustomReset();
+                Log.WriteLine("This cluster does not support 'Reset'");
             }
         }
         else
@@ -1622,9 +1611,22 @@ internal partial class Tester
             LoadAirbagEeprom((int)address, [value], ecuInfo);
             return;
         }
+        else if (_controllerAddress is (int)ControllerAddress.Cluster)
+        {
+            var cluster = GetCluster(ecuInfo);
+            cluster.UnlockForEepromReadWrite();
+            try
+            {
+                cluster.WriteEeprom((ushort)address, [value]);
+            }
+            catch(NotImplementedException)
+            {
+                Log.WriteLine("This cluster does not support 'WriteEeprom'");
+            }
+            return;
+        }
 
         UnlockControllerForEepromReadWrite();
-
         _kwp1281.WriteEeprom((ushort)address, [value]);
     }
 
@@ -1670,15 +1672,21 @@ internal partial class Tester
         vdoCluster.WriteRam(address, value);
     }
 
-    private string ClusterDumpEeprom(
-        uint? startAddress, uint? length, ControllerInfo ecuInfo, string? dumpFileName)
+    ICluster GetCluster(ControllerInfo ecuInfo)
     {
         var ident = Utils.FirstIdentLine(ecuInfo);
-        byte? maxReadLength = default;
 
         ICluster cluster;
 
-        if (AudiA4B5VdoCluster.IsB5Kombi(ident) &&
+        if (ecuInfo.Text.Contains("M73"))
+        {
+            cluster = new MarelliCluster(_kwp1281, ecuInfo.Text);
+        }
+        else if (AudiC5Cluster.IsAudiC5(ecuInfo))
+        {
+            cluster = new AudiC5Cluster(_kwp1281);
+        }
+        else if (AudiA4B5VdoCluster.IsB5Kombi(ident) &&
             !AudiA4B5VdoCluster.HasImmobilizer(ecuInfo.Text))
         {
             if (!AudiA4B5VdoCluster.IsSupported(ident, out string reasonNotSupported))
@@ -1689,22 +1697,38 @@ internal partial class Tester
 
             cluster = new AudiA4B5VdoClusterWithoutImmo(_kwp1281);
         }
-        else if (AudiC5Cluster.IsAudiC5(ecuInfo))
-        {
-            cluster = new AudiC5Cluster(_kwp1281);
-        }
         else if (ident.Contains("BOO") || ident.Contains("MM0"))
         {
             cluster = new MotometerBOOCluster(_kwp1281!);
         }
-        else if (ident.Contains("4D0919")) // e.g. 4D0919035P
+        else if (ecuInfo.Text.Contains("RB4") ||
+            ecuInfo.Text.Contains("RB8"))
         {
-            cluster = new VdoCluster(_kwp1281);
-            maxReadLength = 8; // Doesn't support 16-byte reads
+            // Need to quit KWP1281 before switching to KWP2000
+            _kwp1281.EndCommunication();
+            Thread.Sleep(TimeSpan.FromSeconds(2));
+
+            var kwp2000 = Kwp2000Wakeup(evenParityWakeup: true);
+
+            cluster = new BoschRBxCluster(kwp2000);
         }
         else
         {
             cluster = new VdoCluster(_kwp1281);
+        }
+
+        return cluster;
+    }
+
+    private string ClusterDumpEeprom(
+        uint? startAddress, uint? length, ControllerInfo ecuInfo, string? dumpFileName)
+    {
+        var cluster = GetCluster(ecuInfo);
+
+        byte? maxReadLength = default;
+        if (Utils.FirstIdentLine(ecuInfo).Contains("4D0919")) // e.g. 4D0919035P
+        {
+            maxReadLength = 8; // Doesn't support 16-byte reads
         }
 
         cluster.UnlockForEepromReadWrite();
@@ -1800,31 +1824,20 @@ internal partial class Tester
 
     private void ClusterLoadEeprom(ushort address, byte[] bytes, ControllerInfo ecuInfo)
     {
-        var ident = Utils.FirstIdentLine(ecuInfo);
+        var cluster = GetCluster(ecuInfo);
 
-        if (AudiA4B5VdoCluster.IsB5Kombi(ident) &&
-            !AudiA4B5VdoCluster.HasImmobilizer(ecuInfo.Text))
-        {
-            if (!AudiA4B5VdoCluster.IsSupported(ident, out string reasonNotSupported))
-            {
-                Log.WriteLine(reasonNotSupported);
-                throw new UnableToProceedException();
-            }
-
-            var cluster = new AudiA4B5VdoClusterWithoutImmo(_kwp1281);
-
-            cluster.UnlockForEepromReadWrite();
-
-            cluster.WriteEeprom(address, bytes);
-            return;
-        }
-
-        UnlockControllerForEepromReadWrite();
+        cluster.UnlockForEepromReadWrite();
 
         Log.WriteLine("Writing to cluster...");
-        Utils.LoadDump(
-            (addr, values) => _kwp1281.WriteEeprom(addr, values),
-            address, bytes, maxWriteLength: 16);
+
+        try
+        {
+            cluster.WriteEeprom(address, bytes);
+        }
+        catch(NotImplementedException)
+        {
+            Log.WriteLine("This cluster does not support 'WriteEeprom'");
+        }
     }
 
     private void ClusterDumpMem(

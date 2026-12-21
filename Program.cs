@@ -1189,9 +1189,9 @@ COMMAND =
     WriteEeprom ADDRESS VALUE
         ADDRESS = Address in decimal (e.g. 4361) or hex (e.g. 0x1109)
         VALUE = Value in decimal (e.g. 138) or hex (e.g. 0x8A)
-    WriteEeprom ADDRESS VALUE
-        ADDRESS = Address in decimal (e.g. 4361) or hex (e.g. 0x1109)
-        VALUE = Value in decimal (e.g. 138) or hex (e.g. 0x8A)
+    WriteEepromAudiC5 ADDRESS FILENAME
+        ADDRESS = Start address in decimal (e.g. 0) or hex (e.g. 0x0)
+        FILENAME = File to write; ADDRESS + file size must be <= 2048
     WriteRAM ADDRESS VALUE
         ADDRESS = Address in decimal (e.g. 4361) or hex (e.g. 0x1109)
         VALUE = Value in decimal (e.g. 138) or hex (e.g. 0x8A)

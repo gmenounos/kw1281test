@@ -1,7 +1,6 @@
 using BitFab.KW1281Test.Blocks;
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using System.Text;
 
 namespace BitFab.KW1281Test.Cluster;
@@ -95,6 +94,9 @@ internal class AudiA4B5VdoClusterWithoutImmo : ICluster
         _kw1281Dialog.WriteEeprom(0x7A, [0x00, 0x00]);
     }
 
+    /// <summary>
+    /// ToDo: What does this do? Reset?
+    /// </summary>
     private void ClusterRest()
     {
         _kw1281Dialog.SendBlock([0x1B, 0x19]);
@@ -122,10 +124,27 @@ internal class AudiA4B5VdoClusterWithoutImmo : ICluster
         address ??= 0;
 
         Utils.LoadDump(
-            (addr, values) => _kw1281Dialog.WriteEeprom(addr, values),
+            _kw1281Dialog.WriteEeprom,
             (uint)address, bytes, maxWriteLength: 8);
+
         ClusterFinalizer();
         ClusterRest();
+    }
+
+    public void Reset()
+    {
+        Log.WriteLine("Sending Custom \"Unlock Additional Commands\" block");
+        _ = SendCustom([0x80, 0x01, 0x02, 0x03, 0x04]);
+
+        Log.WriteLine("Sending Custom Reset block");
+        _ = SendCustom([0x82]);
+    }
+
+    private List<Block> SendCustom(List<byte> blockCustomBytes)
+    {
+        blockCustomBytes.Insert(0, (byte)BlockTitle.Custom);
+        _kw1281Dialog.SendBlock(blockCustomBytes);
+        return _kw1281Dialog.ReceiveBlocks();
     }
 
     private readonly IKW1281Dialog _kw1281Dialog;

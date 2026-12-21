@@ -28,7 +28,7 @@ class BoschRBxCluster : ICluster
     public bool SecurityAccess(byte accessMode)
     {
         const byte identificationOption = 0x94;
-        var responseMsg = _kwp2000.SendReceive(Service.readEcuIdentification, new byte[] { identificationOption });
+        var responseMsg = _kwp2000.SendReceive(Service.readEcuIdentification, [identificationOption]);
         if (responseMsg.Body[0] != identificationOption)
         {
             throw new InvalidOperationException($"Received unexpected identificationOption: {responseMsg.Body[0]:X2}");
@@ -54,13 +54,13 @@ class BoschRBxCluster : ICluster
             try
             {
                 responseMsg = _kwp2000.SendReceive(Service.securityAccess,
-                    new[] {
+                    [
                         (byte)(accessMode + 1),
                         (byte)((key >> 24) & 0xFF),
                         (byte)((key >> 16) & 0xFF),
                         (byte)((key >> 8) & 0xFF),
                         (byte)(key & 0xFF)
-                    });
+                    ]);
 
                 Log.WriteLine("Success!!!");
                 return true;
@@ -123,6 +123,20 @@ class BoschRBxCluster : ICluster
     {
         uint key = 0x03249272 + (seed ^ 0xf8253947);
         return key;
+    }
+
+    public void Reset()
+    {
+        _kwp2000.StartDiagnosticSession(0x84, 0x14);
+
+        Thread.Sleep(350);
+
+        _kwp2000.EcuReset(0x01);
+    }
+
+    public void WriteEeprom(uint? address, byte[] bytes)
+    {
+        throw new NotImplementedException();
     }
 
     private readonly KW2000Dialog _kwp2000;

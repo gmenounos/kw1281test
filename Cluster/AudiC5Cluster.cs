@@ -13,10 +13,16 @@ internal class AudiC5Cluster : ICluster
 {
     public static bool IsAudiC5(ControllerInfo ecuInfo)
     {
+        if (ecuInfo.Text.Contains("M73"))
+        {
+            return false;
+        }
+
         return
             ecuInfo.Text.Contains("4B0920") ||
             ecuInfo.Text.Contains("4Z7920") ||
             ecuInfo.Text.Contains("8D0920") ||
+            ecuInfo.Text.Contains("8L0920") ||
             ecuInfo.Text.Contains("8Z0920");
     }
 
@@ -136,12 +142,21 @@ internal class AudiC5Cluster : ICluster
         Log.WriteLine($"Writing EEPROM from {filename}");
         WriteEeprom((ushort)address.Value, data, maxWriteLength: 0x08);
 
-        Reset();
+        ResetInternal();
 
         _kw1281Dialog.SetDisconnected();
     }
 
     public void Reset()
+    {
+        UnlockForEepromReadWrite();
+        ResetInternal();
+    }
+
+    /// <summary>
+    /// Only call this after switching to special Audi protocol via UnlockForEepromReadWrite().
+    /// </summary>
+    private void ResetInternal()
     {
         Log.WriteLine("Sending 'Reset' block.");
         WriteBlock([Constants.S, 0x82]);
@@ -440,6 +455,11 @@ internal class AudiC5Cluster : ICluster
             blockBytes.Add(b);
             return b;
         }
+    }
+
+    public void WriteEeprom(uint? address, byte[] bytes)
+    {
+        throw new NotImplementedException();
     }
 
     private static class Constants

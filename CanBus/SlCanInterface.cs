@@ -195,32 +195,52 @@ internal sealed class SlCanInterface : ISlCanInterface
             while (true)
             {
                 var response = ReadSerialLine(commandTimer);
+                var text = response.Text;
+
                 if (response.IsBell
-                    || response.Text.Length == 0
-                    || response.Text is "C" or "V"
-                    || LooksLikeSlcanFrame(response.Text)
-                    || response.Text.All(IsHexDigit))
+                    || text.Length == 0
+                    || text is "C" or "V"
+                    || LooksLikeSlcanFrame(text)
+                    || text.All(IsHexDigit))
                 {
                     continue;
                 }
-
-                if (IsClassicSlcanVersion(response.Text))
+                else if (text.Length == 5 &&
+                    text[0] is 'V' &&
+                    text.AsSpan(1).ToArray().All(IsHexDigit))
                 {
+                    // Classic Slcan
                     return true;
                 }
-                if (IsCanableFirmwareVersion(response.Text))
+                else if (Matches(text, "github.com/normaldotcom/canable2"))
+                {
+                    // https://github.com/normaldotcom/canable2-fw
+                    return false;
+                }
+                else if (Matches(text, "canable-fw"))
                 {
                     return false;
                 }
-
-                throw new SlcanProtocolException(
-                    $"Unexpected version response '{response.Text}'.");
+                else if (Matches(text, "+Board:"))
+                {
+                    // https://netcult.ch/elmue/CANable%20Firmware%20Update/#Slcan_Version_Info
+                    return false;
+                }
+                else
+                {
+                    throw new SlcanProtocolException($"Unexpected version response '{response.Text}'.");
+                }
             }
         }
         catch (TimeoutException exception)
         {
             throw new TimeoutException(
                 "Timed out waiting for the CAN firmware version.", exception);
+        }
+
+        static bool Matches(string text, string contains)
+        {
+            return text.Contains(contains, StringComparison.OrdinalIgnoreCase);
         }
     }
 
@@ -235,16 +255,6 @@ internal sealed class SlCanInterface : ISlCanInterface
             WriteCommand(command);
         }
     }
-
-    private static bool IsClassicSlcanVersion(string text)
-    {
-        return text.Length == 5
-            && text[0] is 'V'
-            && text.AsSpan(1).ToArray().All(IsHexDigit);
-    }
-
-    private static bool IsCanableFirmwareVersion(string text) =>
-        text.Contains("canable-fw", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsHexDigit(char character) =>
         character is >= '0' and <= '9'
@@ -683,7 +693,6 @@ internal sealed class SlCanInterface : ISlCanInterface
 
             _usesCommandAcknowledgements = ProbeCommandReplyStyleUnlocked();
             SendInitializationCommandUnlocked(GetBitRateCommand(canBitRate));
-            SendInitializationCommandUnlocked("Z1");
             initialized = true;
         }
         finally
