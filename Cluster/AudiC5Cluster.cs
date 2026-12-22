@@ -140,7 +140,7 @@ internal class AudiC5Cluster : ICluster
         }
 
         Log.WriteLine($"Writing EEPROM from {filename}");
-        WriteEeprom((ushort)address.Value, data, maxWriteLength: 0x08);
+        WriteEeprom((ushort)address.Value, data);
 
         ResetInternal();
 
@@ -273,8 +273,10 @@ internal class AudiC5Cluster : ICluster
         GetAccessLevel();
     }
 
-    private void WriteEeprom(ushort startAddr, byte[] data, byte maxWriteLength)
+    private void WriteEeprom(ushort startAddr, byte[] data)
     {
+        const byte maxWriteLength = 18;
+
         var succeeded = true;
         for (var offset = 0; offset < data.Length; offset += maxWriteLength)
         {
@@ -357,6 +359,12 @@ internal class AudiC5Cluster : ICluster
             startOfBlock = Constants.AlternateStartOfBlock; // Use secondary processor
         }
 
+        // This delay frees up the internal UART so that FIS traffic can flow between the primary
+        // and secondary processors. Otherwise, a long series of ReadMemory calls to the secondary
+        // processor will fail with a timeout. It also seems to reduce occasional timeouts when
+        // reading memory from the primary processor.
+        Thread.Sleep(20);
+
         List<byte> blockBytes =
         [
             Constants.ReadMemory,
@@ -369,6 +377,7 @@ internal class AudiC5Cluster : ICluster
         WriteBlock(blockBytes, startOfBlock);
 
         blockBytes = ReadBlock(startOfBlock);
+
         if (blockBytes.Count == count + 4 && BlockTitle(blockBytes) == Constants.ReadMemory)
         {
             return [.. blockBytes.Skip(3).Take(count)];
