@@ -1,5 +1,7 @@
 using System;
 using System.Linq;
+using System.Text.RegularExpressions;
+using BitFab.KW1281Test.Blocks;
 
 namespace BitFab.KW1281Test.Airbag;
 
@@ -10,6 +12,14 @@ public sealed class Vw51AirbagModule : IAirbagModule
     // VW61 reads from 0x0D00 (0x0D00 + EepromSizeVW61(0x300) = 0x1000).
     private const int LogicalBaseAddressVW51 = 0x0800;
     private const int LogicalBaseAddressVW61 = 0x0D00;
+
+    // VW3 (1J0 909 607) and VW5 (6Q0 909 605 A): base and size from a static analysis of the
+    // "Airbag > Read EEPROM" path of a third-party EEPROM tool (digit 3 -> 0xB600/0x200,
+    // digit 5 -> 0x0800/0x200, 8-byte reads). Not yet verified on a real module, so these
+    // are read-only.
+    private const int LogicalBaseAddressVW3 = 0xB600;
+    private const int EepromSizeVW3 = 512;
+    private const int EepromSizeVW5 = 512;
     private const byte MaxReadLength = 8;
 
     // EEPROM sizes by module version.
@@ -28,8 +38,11 @@ public sealed class Vw51AirbagModule : IAirbagModule
         _ecuText = ecuText ?? string.Empty;
     }
 
-    /// <summary>Module version: VW51, VW61, or the specific part number 1C0909601.</summary>
-    public enum ModuleVersion { VW51, VW61, VW_1C0909601 }
+    /// <summary>Module version: VW51, VW61, the specific part number 1C0909601, or the
+    /// experimental read-only VW3/VW5 modules.</summary>
+    public enum ModuleVersion { VW51, VW61, VW_1C0909601, VW3, VW5 }
+
+    private bool IsReadOnly => _version is ModuleVersion.VW3 or ModuleVersion.VW5;
 
     private ModuleVersion _version = ModuleVersion.VW51;
 
@@ -37,6 +50,8 @@ public sealed class Vw51AirbagModule : IAirbagModule
     {
         ModuleVersion.VW61 => EepromSizeVW61,
         ModuleVersion.VW_1C0909601 => EepromSizeVW_1C0909601,
+        ModuleVersion.VW3 => EepromSizeVW3,
+        ModuleVersion.VW5 => EepromSizeVW5,
         _ => EepromSizeVW51
     };
 
@@ -68,14 +83,48 @@ public sealed class Vw51AirbagModule : IAirbagModule
             return true;
         }
 
-        reason = "Not a supported VW Airbag module (expected VW51, VW61, or part# 1C0909601)";
+        // Require both the component family and the exact part number. "VW5" must not match
+        // VW51/VW52, and other 1J0 909 60x modules keep their unknown layout.
+        const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        var family = Regex.Match(text, @"\bAIRBAG[ \t]+VW[- \t]*([35])(?=\s|$)", options).Groups[1].Value;
+
+        if (family == "5" && Regex.IsMatch(text, @"\A\s*6Q0\s*909\s*605\s*A(?=\s|$)", options))
+        {
+            _version = ModuleVersion.VW5;
+            reason = string.Empty;
+            return true;
+        }
+
+        if (family == "3" &&
+            Regex.IsMatch(text, @"\A\s*1J0\s*909\s*607(?=\s|$)(?![ \t]+[A-Z](?:\s|$))", options))
+        {
+            _version = ModuleVersion.VW3;
+            reason = string.Empty;
+            return true;
+        }
+
+        reason = "Not a supported VW Airbag module " +
+            "(expected VW51, VW61, part# 1C0909601, 1J0909607 VW3 or 6Q0909605A VW5)";
         return false;
     }
 
     public void PrepareSession()
     {
         Log.WriteLine("VW51 airbag: Login 0x4653");
-        _kwp1281.Login(0x4653, 0);
+        var reply = _kwp1281.Login(0x4653, 0);
+
+        // Experimental modules: do not switch an unknown module into raw mode unless it
+        // accepted the login.
+        if (IsReadOnly && reply is not [AckBlock])
+        {
+            throw new InvalidOperationException(
+                $"{_version} airbag: login 0x4653 not acknowledged. Read stopped.");
+        }
+
+        if (IsReadOnly)
+        {
+            Log.WriteLine($"{_version} airbag: experimental read-only profile, not yet verified on a real module.");
+        }
 
         Log.WriteLine("VW51 airbag: send unlock block 1A 01 50 4D 00 (no response expected)");
         _kwp1281.SendBlock(
@@ -138,6 +187,8 @@ public sealed class Vw51AirbagModule : IAirbagModule
 
     public void ClearCrashData(byte fillValue = 0xFF)
     {
+        EnsureWritable();
+
         // Ranges are file offsets (before ResolveAbsoluteAddress), inclusive.
         var ranges = _version switch
         {
@@ -200,6 +251,8 @@ public sealed class Vw51AirbagModule : IAirbagModule
         ArgumentOutOfRangeException.ThrowIfNegative(startAddress);
 
         ArgumentNullException.ThrowIfNull(data);
+
+        EnsureWritable();
 
         if (data.Length == 0)
         {
@@ -444,13 +497,25 @@ public sealed class Vw51AirbagModule : IAirbagModule
         return value;
     }
 
+    private void EnsureWritable()
+    {
+        if (IsReadOnly)
+        {
+            throw new NotSupportedException(
+                $"{_version} airbag: only reading is supported (experimental, crash data layout unknown).");
+        }
+    }
+
     private int ResolveAbsoluteAddress(int address)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(address);
 
-        var logicalBaseAddress = _version == ModuleVersion.VW61
-            ? LogicalBaseAddressVW61
-            : LogicalBaseAddressVW51;
+        var logicalBaseAddress = _version switch
+        {
+            ModuleVersion.VW61 => LogicalBaseAddressVW61,
+            ModuleVersion.VW3 => LogicalBaseAddressVW3,
+            _ => LogicalBaseAddressVW51
+        };
 
         // So that the ReadEeprom 0 command reads from the start of the module, as in the OEM tool.
         return address < logicalBaseAddress
