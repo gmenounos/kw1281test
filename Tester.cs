@@ -868,6 +868,30 @@ internal partial class Tester
         _ = cluster.DumpFlash(filename, dumpBaud);
     }
 
+    public void WriteMarelliEeprom(ControllerInfo ecuInfo, string filename)
+    {
+        if (_controllerAddress != (int)ControllerAddress.Cluster)
+        {
+            Log.WriteLine("Only supported for clusters");
+            return;
+        }
+
+        var cluster = new MarelliCluster(_kwp1281, ecuInfo.Text);
+        cluster.WriteEepromFile(filename);
+    }
+
+    public void WriteMarelliFlash(ControllerInfo ecuInfo, string filename, string arraySpec, int? baud, bool allowBoot)
+    {
+        if (_controllerAddress != (int)ControllerAddress.Cluster)
+        {
+            Log.WriteLine("Only supported for clusters");
+            return;
+        }
+
+        var cluster = new MarelliCluster(_kwp1281, ecuInfo.Text);
+        cluster.WriteFlashFile(filename, arraySpec, baud, allowBoot);
+    }
+
     public void DumpMarelliMem(
         uint? address, uint? length, ControllerInfo ecuInfo, string? filename)
     {

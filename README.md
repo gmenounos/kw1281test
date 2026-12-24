@@ -198,6 +198,13 @@ COMMAND =
     WriteEepromAudiC5 ADDRESS FILENAME
         ADDRESS = Start address in decimal (e.g. 0) or hex (e.g. 0x0)
         FILENAME = File to write; ADDRESS + file size must be <= 2048
+    WriteMarelliEeprom FILENAME
+        (Writes and verifies a 2048-byte EEPROM image on 128 KB DG128A clusters.)
+    WriteMarelliFlash FILENAME --array <0|1|2|3|all> [--baud 9600|19200|38400] [--allow-boot]
+        FILENAME = 128 KB (131072 B) flash image to write
+        --array  = Target 32 KB array (0=PPAGE 0+1, 1=2+3, 2=4+5, 3=6+7 boot, all)
+        --baud   = Transfer speed (default 38400)
+        --allow-boot = Required to allow erasing/writing Array 3 (bootloader/vectors)
     WriteRAM ADDRESS VALUE
         ADDRESS = Address in decimal (e.g. 4361) or hex (e.g. 0x1109)
         VALUE = Value in decimal (e.g. 138) or hex (e.g. 0x8A)
