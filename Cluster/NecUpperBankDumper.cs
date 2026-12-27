@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Threading;
@@ -12,19 +13,30 @@ namespace BitFab.KW1281Test.Cluster;
 /// The NEC's own memory commands ($A6 read / $A7 write) take a 16-bit address. This dumper
 /// therefore:
 ///   1. writes a small stub into the NEC's executable PRAM (0xEE00-0xFCFF);
-///   2. overwrites the display frame task's saved return address (0xEEB0 on VWK501-lineage
-///      firmware) so the stub runs when the task unwinds;
+///   2. overwrites the display frame task's saved return address (located by signature;
+///      0xEEB0 on the VWK501-lineage firmware) so the stub runs when the task unwinds;
 ///   3. the stub copies a chunk of 0x1xxxx into low RAM, which is read back with $A6.
 ///
 /// The whole operation only uses the documented display memory service, so no special
 /// hardware or firmware patch is needed. It is inherently invasive (it hijacks one return
 /// address per chunk) and must only be used on a bench cluster.
 ///
-/// The layout and the signature come from the full 128 KB disassembly:
-///   0x4178 "call !!sub_3AF8" and 0x3AFC "call !!sub_50B8" push the saved return 0x3B00
-///   below the caller's 0x417C, which is the signature matched here; none of the decoded
-///   code in either bank references 0xF700-0xF7FF, so the stub and buffer live there
-///   (0xFA00-0xFBFF holds firmware variables and 0xF880 is used by the VWK503 build).
+/// The frame-slot signature comes from the display task's call chain. Two FIS layouts
+/// are known:
+///   - VWK501-lineage:
+///       0x4178 "call !!sub_3AF8" -> saved outer return 0x417C
+///       0x3AFC "call !!sub_50B8" -> saved inner return 0x3B00
+///       stack signature: 00 3B 00 7C 41 00
+///   - 3B0920849C FIS:
+///       0x480A "call !!sub_418A" -> saved outer return 0x480E
+///       0x418E "call !!sub_573A" -> saved inner return 0x4192
+///       stack signature: 92 41 00 0E 48 00
+/// The inner return is the address the stub replaces; the matched signature is also
+/// required by RestoreSlot so a stale hijack can be undone safely.
+///
+/// Neither decoded FIS image references 0xF700-0xF7FF; firmware variables live above
+/// 0xFB00 (0xFB01 in VWK501-lineage, 0xFB2C in 3B0920849C), so the stub, parameter,
+/// counter and chunk buffer live at 0xF700-0xF7FF.
 /// Completion is confirmed by the counter at 0xF70B rather than by a fixed delay; the stub
 /// increments it only after the copy, and each chunk is read back twice and must agree, because
 /// the first acquisition produced one wrong byte (upper offset 0x1C44, 0x18 instead of 0x1A).
@@ -49,22 +61,42 @@ internal sealed class NecUpperBankDumper
     private const int StubTimeoutMs = 1500;       // one frame-task period plus slack
     private const byte MaxReadCount = 0x10;       // main CPU accepts len < 0x11
     private const int MaxWriteCount = 2;          // NEC only protects len <= 2 with DI
+    private readonly Stopwatch _progress = new();
+    private int _runTotalBytes;
 
     /// <summary>
-    /// The display-task call chain leaves the task's saved return address (0x3B00 on
-    /// VWK501-lineage FIS firmware) directly below the caller's return (0x417C).
-    /// A CALL pushes PC7-0, PC15-8, then a byte whose low nibble is PC19-16.
+    /// The display-task call chain leaves the task's saved return address (the inner
+    /// call's return) directly below the caller's return. The known FIS layouts are
+    /// listed below. A CALL pushes PC7-0, PC15-8, then a byte whose low nibble is PC19-16.
     /// </summary>
-    private static readonly byte[] FrameSignature = [0x00, 0x3B, 0x00, 0x7C, 0x41, 0x00];
+    private static readonly (string Name, byte[] Bytes)[] FrameSignatures =
+    [
+        // VWK501-lineage FIS: 0x4178 call 0x3AF8, 0x3AFC call 0x50B8
+        // -> inner return 0x3B00, outer return 0x417C
+        ("VWK501-lineage FIS", [0x00, 0x3B, 0x00, 0x7C, 0x41, 0x00]),
+
+        // 3B0920849C FIS NEC: 0x480A call 0x418A, 0x418E call 0x573A
+        // -> inner return 0x4192, outer return 0x480E
+        ("3B0920849C FIS", [0x92, 0x41, 0x00, 0x0E, 0x48, 0x00]),
+    ];
 
     private ushort _slot;
     private ushort _resume;
+    private byte[] _signature = FrameSignatures[0].Bytes;
 
     public void Dump(string filename, int startOffset)
     {
         if (startOffset is < 0 or > 0xFFFF)
         {
             Log.WriteLine("Start offset must be 0..0xFFFF (upper-bank offset).");
+            return;
+        }
+
+        if (Is48KbMfaPart())
+        {
+            Log.WriteLine(
+                "This NEC is the 48 KB µPD784035 MFA controller (0xC000-0xF6FF reads $06); " +
+                "it has no upper 64 KB bank. Use DumpVdoNecRom for this cluster.");
             return;
         }
 
@@ -80,8 +112,8 @@ internal sealed class NecUpperBankDumper
         {
             Log.WriteLine(
                 "Could not find the display-task return address in the NEC stack. " +
-                "This command currently supports the VWK501-lineage FIS firmware " +
-                "(saved return 0x3B00 / caller 0x417C); no writes were made.");
+                "Supported FIS layouts: VWK501-lineage (saved return 0x3B00 / caller 0x417C) " +
+                "and 3B0920849C FIS (saved return 0x4192 / caller 0x480E); no writes were made.");
             return;
         }
 
@@ -103,6 +135,14 @@ internal sealed class NecUpperBankDumper
             // task can never leave the cluster with a redirection into the stub.
             RestoreSlot();
         }
+    }
+
+    private bool Is48KbMfaPart()
+    {
+        // The µPD784035 MFA part exposes 0x06 throughout the gap between the 48 KB mask ROM and
+        // the 2 KB RAM at 0xF700 (0xC000-0xF6FF). The 128 KB FIS part has real ROM there.
+        var probe = ReadMemory(0xC000, 0x20);
+        return probe.Count == 0x20 && probe.All(b => b == 0x06);
     }
 
     private void DumpChunks(string filename, int startOffset)
@@ -144,6 +184,9 @@ internal sealed class NecUpperBankDumper
         Log.WriteLine(
             $"Reading upper NEC ROM 0x1{startOffset:X4}-0x1{startOffset + total - 1:X4} " +
             $"into {filename}");
+
+        _runTotalBytes = total;
+        _progress.Restart();
 
         var chunk = Math.Min(ChunkLength, total);
         List<byte>? stub = null;
@@ -198,11 +241,7 @@ internal sealed class NecUpperBankDumper
             stream.Write([.. data]);
             stream.Flush();
             written += data.Count;
-
-            if ((offset & 0x7FF) == 0)
-            {
-                Log.WriteLine($"  0x1{offset:X4} done ({written} bytes)");
-            }
+            LogProgress(offset + count, written);
         }
 
         Log.WriteLine(
@@ -210,31 +249,75 @@ internal sealed class NecUpperBankDumper
             $"{stream.Position} bytes in {filename}.");
     }
 
+    /// <summary>
+    /// Logs the upper-bank offset just completed, the percentage of this run, bytes written,
+    /// elapsed time, transfer rate and an ETA based on the current run's average rate.
+    /// </summary>
+    private void LogProgress(int nextUpperOffset, int written)
+    {
+        if (_runTotalBytes <= 0)
+        {
+            return;
+        }
+
+        var elapsed = _progress.Elapsed;
+        var percent = 100.0 * written / _runTotalBytes;
+        var rate = written / Math.Max(elapsed.TotalSeconds, 0.001);
+        var remaining = rate > 0
+            ? TimeSpan.FromSeconds((_runTotalBytes - written) / rate)
+            : TimeSpan.Zero;
+        var lastOffset = Math.Clamp(nextUpperOffset - 1, 0, 0xFFFF);
+
+        Log.WriteLine(
+            $"  0x1{lastOffset:X4}  {percent,5:0.0}%  " +
+            $"({written:N0}/{_runTotalBytes:N0} bytes)  {rate,6:0.0} B/s  " +
+            $"elapsed {FormatDuration(elapsed)}  remaining {FormatDuration(remaining)}");
+    }
+
+    private static string FormatDuration(TimeSpan value)
+    {
+        if (value < TimeSpan.Zero)
+        {
+            value = TimeSpan.Zero;
+        }
+
+        return value.TotalHours >= 1
+            ? $"{(int)value.TotalHours}:{value.Minutes:D2}:{value.Seconds:D2}"
+            : $"{value.Minutes}:{value.Seconds:D2}";
+    }
+
     // ------------------------------------------------------------ discovery
 
     private bool FindFrameSlot()
     {
         var stack = ReadMemory(StackStart, StackLength);
-        for (var i = 0; i + FrameSignature.Length <= stack.Count; i++)
+        foreach (var (name, signature) in FrameSignatures)
         {
-            var match = true;
-            for (var j = 0; j < FrameSignature.Length; j++)
+            for (var i = 0; i + signature.Length <= stack.Count; i++)
             {
-                if (stack[i + j] != FrameSignature[j])
+                var match = true;
+                for (var j = 0; j < signature.Length; j++)
                 {
-                    match = false;
-                    break;
+                    if (stack[i + j] != signature[j])
+                    {
+                        match = false;
+                        break;
+                    }
                 }
-            }
 
-            if (!match)
-            {
-                continue;
-            }
+                if (!match)
+                {
+                    continue;
+                }
 
-            _slot = (ushort)(StackStart + i);
-            _resume = (ushort)(stack[i] | (stack[i + 1] << 8) | ((stack[i + 2] & 0x0F) << 16));
-            return true;
+                _signature = signature;
+                _slot = (ushort)(StackStart + i);
+                _resume = (ushort)(
+                    stack[i] | (stack[i + 1] << 8) | ((stack[i + 2] & 0x0F) << 16));
+                Log.WriteLine(
+                    $"Matched {name} display-task frame signature (resume ${_resume:X4}).");
+                return true;
+            }
         }
 
         return false;
@@ -357,16 +440,19 @@ internal sealed class NecUpperBankDumper
 
     /// <summary>
     /// Undoes a pending hijack. The slot belongs to the frame task only while the task is
-    /// inside the 0x3AF8/0x50B8 chain, so the full six-byte context must still read
-    /// [stub][0x00][caller 0x417C]; if the task has already re-pushed 0x3B00 (or another
-    /// frame owns the slot), the bytes are left alone.
+    /// still inside the matched call wrapper, so the full six-byte context must still read
+    /// exactly as found:
+    ///   - VWK501-lineage: [stub][0x00][0x417C] (wrapper return 0x3B00 replaced)
+    ///   - 3B0920849C FIS: [stub][0x00][0x480E] (wrapper return 0x4192 replaced)
+    /// If the task has already re-pushed its original inner return address (0x3B00 or 0x4192),
+    /// or another frame owns the slot, the bytes are left alone.
     /// </summary>
     private void RestoreSlot()
     {
         byte[] hijacked =
         [
             (byte)(StubAddress & 0xFF), (byte)(StubAddress >> 8),
-            FrameSignature[2], FrameSignature[3], FrameSignature[4], FrameSignature[5],
+            _signature[2], _signature[3], _signature[4], _signature[5],
         ];
         byte[] resumeBytes = [(byte)(_resume & 0xFF), (byte)(_resume >> 8)];
 
@@ -510,8 +596,8 @@ internal sealed class NecUpperBankDumper
             {
                 Log.WriteLine(
                     $"Read at ${address:X4} failed ({ex.Message}); " +
-                    $"retrying ({attempt}/{attempts - 1})...");
-                Thread.Sleep(400);
+                    $"resetting deferred NEC reply state and retrying ({attempt}/{attempts - 1})...");
+                _cluster.ResetNecDeferredReply();
             }
             catch (Exception)
             {

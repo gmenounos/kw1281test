@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading;
 
 namespace BitFab.KW1281Test.Cluster;
 
@@ -1098,6 +1099,30 @@ internal class VdoCluster : ICluster
         Utils.LoadDump(
             _kwp1281.WriteEeprom,
             address.Value, bytes, maxWriteLength: 16);
+    }
+
+    /// <summary>
+    /// Clear a stale deferred reply in the VDO main CPU's custom-command state
+    /// ($78 bit 1 / $7A). A zero-count $A6 request makes the NEC answer with a
+    /// zero-data $A6 frame; the main-CPU parser rejects that frame before the
+    /// 17-byte reply copy, so it cannot re-set the stale state, while the KWP
+    /// handler still consumes and clears any stale reply state.
+    /// </summary>
+    public void ResetNecDeferredReply()
+    {
+        Log.WriteLine("Clearing deferred NEC reply state...");
+        try
+        {
+            SendCustom([0xA6, 0x00, 0x00, 0x00]);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or TimeoutException)
+        {
+            Log.WriteLine($"NEC deferred-reply reset failed ({ex.Message}); continuing.");
+        }
+
+        // Give the main CPU's display task time to process the zero-length NEC
+        // reply (rejected by the reply parser without calling the 17-byte copy).
+        Thread.Sleep(400);
     }
 
     private readonly IKW1281Dialog _kwp1281;

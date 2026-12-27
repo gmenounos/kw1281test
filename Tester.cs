@@ -302,11 +302,31 @@ internal partial class Tester
         var cluster = new VdoCluster(_kwp1281);
 
         Utils.WriteDump(
-            (addr, len) => cluster.CustomReadNecRom((ushort)addr, len),
+            ReadNecRomBlock,
             startAddr: 0,
             length: 65536,
             maxReadLength: 16,
             dumpFileName);
+
+        List<byte> ReadNecRomBlock(uint addr, byte len)
+        {
+            const int attempts = 5;
+            for (var attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    return cluster.CustomReadNecRom((ushort)addr, len);
+                }
+                catch (Exception ex) when (
+                    (ex is InvalidOperationException or TimeoutException) && attempt < attempts)
+                {
+                    Log.WriteLine(
+                        $"Read NEC ROM at ${addr:X4} failed ({ex.Message}); " +
+                        $"resetting deferred NEC reply state and retrying ({attempt}/{attempts - 1})...");
+                    cluster.ResetNecDeferredReply();
+                }
+            }
+        }
     }
 
     /// <summary>
