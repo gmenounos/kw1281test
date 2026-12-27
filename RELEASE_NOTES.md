@@ -1,41 +1,32 @@
 # Release Notes
 
-## v1.0.18
+## v1.0.19
 
-Changes since `v1.0.17` (2026-12-21).
+Changes since `v1.0.18` (2026-12-21).
 
 ### Highlights
 
-- Added cluster-aware EEPROM writing and reset support through the shared cluster interface.
-- Improved Audi, Marelli M73, and Bosch RB4/RB8 cluster selection and protocol handling.
-- Expanded SLCAN firmware detection for additional CANable-compatible adapters.
-- Bumped the assembly, file, and package versions to `1.0.18`.
+- Improved NEC ROM dumping reliability and support for additional FIS controller layouts.
+- Added automatic recovery from stale NEC deferred-reply state during ROM reads.
+- Reduced Audi C5 memory-read timeouts and increased EEPROM write blocks to 18 bytes.
+- Added detailed progress reporting for upper-bank NEC ROM dumps.
+- Bumped the assembly, file, and package versions to `1.0.19`.
 
-### Cluster operations
+### NEC ROM dumping
 
-- `WriteEeprom` and `LoadEeprom` now route cluster requests through cluster-specific implementations, allowing each supported family to apply its required unlock and write behavior.
-- VDO clusters now support EEPROM writes through the cluster interface with writes of up to 16 bytes per block.
-- Audi A4 B5 clusters without an immobilizer retain their 8-byte EEPROM writes and gain a custom reset sequence.
-- Audi C5 reset operations now perform the required special-protocol unlock before sending the reset command.
-- Bosch RB4/RB8 clusters now support reset through KWP2000 after switching to a diagnostic session.
-- Unsupported EEPROM write or reset operations are reported explicitly instead of being sent through an assumed VDO implementation.
+- Added support for both VWK501-lineage and `3B0920849C` FIS display-task frame signatures when locating and restoring the upper-bank dump hijack point.
+- Detects 48 KB µPD784035 MFA controllers, which do not have an upper 64 KB ROM bank, and directs users to the supported `DumpVdoNecRom` command instead.
+- Clears stale deferred NEC replies and retries failed ROM reads for both standard NEC ROM dumps and upper-bank dumps.
+- Reports the completed upper-bank address, percentage, bytes written, transfer rate, elapsed time, and estimated remaining time for every dump chunk.
+- Identifies the matched FIS layout when the frame signature is discovered and uses that signature when safely restoring the stack slot.
 
-### Cluster detection
+### Cluster reliability and coverage
 
-- Marelli M73 identification is checked before Audi C5 families, preventing M73 clusters with overlapping part-number prefixes from being treated as Audi C5 clusters.
-- Audi C5-family detection now includes `8L0920` while excluding M73 clusters.
-- RB4 and RB8 instrument clusters are detected automatically; KWP1281 is ended before establishing the required KWP2000 connection.
-- The Audi SKC workflow now uses `Audi.bin` as its intermediate EEPROM dump filename.
+- Added a 20 ms delay between Audi C5 `ReadMemory` requests, allowing inter-processor FIS traffic to proceed and reducing primary- and secondary-processor timeouts.
+- Increased Audi C5 EEPROM writes from 8-byte to 18-byte blocks.
+- Added Marelli M73 part number `8L0920900F  KOMBI+WEGFAHRS. M73 D55` for Audi A3 clusters.
 
-### SLCAN compatibility
+### Included commits
 
-- Firmware probing now recognizes classic `Vxxxx` responses plus `canable-fw`, CANable 2 firmware URL strings, and `+Board:` version banners.
-- Adapter initialization no longer sends the optional `Z1` command, improving compatibility with firmware that does not implement it.
-
-### Command documentation
-
-- Corrected the command help and README entry for `WriteEepromAudiC5 ADDRESS FILENAME` and its 2048-byte address-plus-size limit.
-
-### Included commit
-
-- `edcce53` - Add cluster EEPROM and reset support (closes #245, #247, and #248)
+- `f7efeb4` - Delay Audi C5 memory reads and increase EEPROM write block size
+- `6270360` - Improve NEC ROM dumping reliability
