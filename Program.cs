@@ -106,6 +106,8 @@ class Program
         ushort? login = null;
         byte groupNumber = 0;
         int bank = 0;
+        string? marelliArray = null;
+        bool allowBoot = false;
         var addressValuePairs = new List<KeyValuePair<ushort, byte>>();
         bool verbose = false; // Verbose output for some commands
 
@@ -128,6 +130,69 @@ class Program
         {
             // Short form for Airbag/Cluster: DumpEeprom FILENAME -> dump the entire EEPROM
             _filename = args[4];
+        }
+        else if (string.Compare(command, "WriteMarelliEeprom", ignoreCase: true) == 0)
+        {
+            if (args.Length != 5)
+            {
+                ShowUsage();
+                return;
+            }
+
+            _filename = args[4];
+        }
+        else if (string.Compare(command, "WriteMarelliFlash", ignoreCase: true) == 0)
+        {
+            for (int i = 4; i < args.Length; i++)
+            {
+                if (string.Equals(args[i], "--array", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (i + 1 >= args.Length)
+                    {
+                        ShowUsage();
+                        return;
+                    }
+
+                    marelliArray = args[++i];
+                }
+                else if (string.Equals(args[i], "--baud", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (i + 1 >= args.Length)
+                    {
+                        ShowUsage();
+                        return;
+                    }
+
+                    var parsed = Utils.ParseUint(args[++i]);
+                    if (parsed != 9600 && parsed != 19200 && parsed != 38400)
+                    {
+                        Log.WriteLine("--baud must be 9600, 19200 or 38400.");
+                        return;
+                    }
+
+                    dumpBaud = (int)parsed;
+                }
+                else if (string.Equals(args[i], "--allow-boot", StringComparison.OrdinalIgnoreCase))
+                {
+                    allowBoot = true;
+                }
+                else if (_filename is null)
+                {
+                    _filename = args[i];
+                }
+                else
+                {
+                    ShowUsage();
+                    return;
+                }
+            }
+
+            if (_filename is null || marelliArray is null)
+            {
+                Log.WriteLine("WriteMarelliFlash requires <FILENAME> and --array <0|1|2|3|all>.");
+                ShowUsage();
+                return;
+            }
         }
         else if (string.Compare(command, "DumpMarelliAgdEeprom", ignoreCase: true) == 0 &&
             args.Length is 5 or 6)
@@ -684,6 +749,14 @@ class Program
                 tester.DumpMarelliFlash(ecuInfo!, _filename, dumpBaud);
                 return;
 
+            case "writemarellieeprom":
+                tester.WriteMarelliEeprom(ecuInfo!, _filename!);
+                return;
+
+            case "writemarelliflash":
+                tester.WriteMarelliFlash(ecuInfo!, _filename!, marelliArray!, dumpBaud, allowBoot);
+                return;
+
             case "dumpmarellimem":
                 tester.DumpMarelliMem(address, length, ecuInfo!, _filename);
                 return;
@@ -1192,6 +1265,14 @@ COMMAND =
     WriteEepromAudiC5 ADDRESS FILENAME
         ADDRESS = Start address in decimal (e.g. 0) or hex (e.g. 0x0)
         FILENAME = File to write; ADDRESS + file size must be <= 2048
+    WriteMarelliEeprom FILENAME
+        (Writes and verifies a 2048-byte EEPROM image on 128 KB DG128A clusters.)
+    WriteMarelliFlash FILENAME --array <0|1|2|3|all> [--baud 9600|19200|38400] [--allow-boot]
+        FILENAME = 128 KB (131072 B) flash image to write
+        --array  = Target 32 KB array (0=PPAGE 0+1, 1=2+3, 2=4+5, 3=6+7 boot, all)
+        --baud   = Loader transfer speed after 0x6C handoff (default 38400)
+        --allow-boot = Required to erase/write Array 3 (bootloader/vectors).
+                       NOT RECOMMENDED (use at your own risk; interruption requires BDM recovery).
     WriteRAM ADDRESS VALUE
         ADDRESS = Address in decimal (e.g. 4361) or hex (e.g. 0x1109)
         VALUE = Value in decimal (e.g. 138) or hex (e.g. 0x8A)
